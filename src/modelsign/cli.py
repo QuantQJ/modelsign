@@ -263,15 +263,36 @@ _FAILURE_LINES = {
 )
 @click.option("--require-timestamp", is_flag=True, help="Require a trusted RFC 3161 timestamp of the current envelope.")
 @click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle for offline verification.")
+@click.option("--policy", "policy_path", default=None, help="Deployment policy JSON file.")
+@click.option("--model-id", default=None, help="Required signed model identity.")
+@click.option("--min-security-version", type=int, default=None, help="Required signed security version floor.")
 def verify(
     model_path, sig_path, pubkey_path, output_json, quiet, require_trusted,
     allow_embedded_key, required_roles, approver_keys, min_approvals,
-    allow_unbound_name, require_timestamp, tsa_ca,
+    allow_unbound_name, require_timestamp, tsa_ca, policy_path, model_id, min_security_version,
 ):
     """Verify a signed model file or directory."""
     model_path = Path(model_path)
 
     try:
+        from modelsign.policy import VerificationPolicy, load_policy
+        from dataclasses import replace
+        applied_policy = load_policy(policy_path) if policy_path else None
+        if applied_policy is not None or model_id is not None or min_security_version is not None or required_roles or min_approvals:
+            applied_policy = applied_policy or VerificationPolicy()
+            updates = {}
+            for field, value in (("expected_model_id", model_id), ("min_security_version", min_security_version),
+                                 ("required_approval_roles", tuple(required_roles) if required_roles else None),
+                                 ("min_approvals", min_approvals if min_approvals else None),
+                                 ("approver_pubkeys", tuple(Path(k).expanduser().absolute() for k in approver_keys) if approver_keys else None)):
+                if value is not None:
+                    current = getattr(applied_policy, field)
+                    if current not in (None, (), 0) and current != value:
+                        raise ValueError(f"CLI option conflicts with policy {field}")
+                    updates[field] = value
+            if not policy_path and (required_roles or min_approvals):
+                updates["approver_keyring_dir"] = DEFAULT_KEY_DIR / "keyring"
+            applied_policy = replace(applied_policy, **updates)
         result = verify_model(
             model_path,
             sig_path=sig_path,
@@ -280,13 +301,18 @@ def verify(
             require_name_binding=not allow_unbound_name,
             require_timestamp=require_timestamp,
             tsa_ca=tsa_ca,
+            policy=applied_policy,
         )
     except VerifyError as e:
-        if not quiet:
+        if output_json:
+            click.echo(json.dumps({"verified": False, "error": "verification", "detail": str(e)}))
+        elif not quiet:
             click.echo(f"Error: {e}", err=True)
         sys.exit(2)
     except Exception as e:
-        if not quiet:
+        if output_json:
+            click.echo(json.dumps({"verified": False, "error": "policy" if policy_path or model_id is not None or min_security_version is not None else "verification", "detail": str(e)}))
+        elif not quiet:
             click.echo(f"Error: {e}", err=True)
         sys.exit(2)
 
@@ -302,24 +328,7 @@ def verify(
             click.echo(f"FAILED {model_path.name}\n  {line}", err=result.error == "corrupted sig")
         sys.exit(1)
 
-    approvals = []
-    if required_roles or min_approvals:
-        from modelsign.approvals import ApprovalError, require_approval
-
-        try:
-            approvals = require_approval(
-                sig_path or default_sig_path(model_path),
-                roles=required_roles,
-                count=min_approvals,
-                pubkeys=list(approver_keys),
-                keyring_dir=DEFAULT_KEY_DIR / "keyring",
-            )
-        except ApprovalError as e:
-            if output_json:
-                click.echo(json.dumps({"verified": False, "error": "approval", "detail": str(e)}))
-            elif not quiet:
-                click.echo(f"FAILED {model_path.name}\n  approval: {e}")
-            sys.exit(1)
+    approvals = result.policy_approvals
 
     trust_label = _TRUST_LABELS.get(result.trust) or f"TRUSTED (keyring: {result.trusted_alias})"
 
@@ -745,3 +754,63 @@ def _kms_signer(key_id, region, local_key):
         return None
     from modelsign.crypto.aws_kms import AwsKmsSigner
     return AwsKmsSigner(key_id, region_name=region)
+
+
+@main.group("trust-bundle")
+def trust_bundle_cmd():
+    """Issue offline root-signed trust metadata."""
+
+@trust_bundle_cmd.command("sign")
+@click.argument("payload")
+@click.option("--key", required=True, help="Offline root signing key PEM.")
+@click.option("--out", required=True, help="New output file; existing files are not overwritten.")
+def trust_bundle_sign(payload, key, out):
+    from modelsign.trust_bundle import strict_load, issue_bundle
+    try:
+        document = issue_bundle(strict_load(payload), Path(key))
+        with Path(out).expanduser().open("x") as stream:
+            json.dump(document, stream, indent=2)
+            stream.write("\n")
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"Signed trust bundle: {out}")
+
+@main.group("policy-state")
+def policy_state_cmd():
+    """Explicitly initialize rollback state (never done on a model load)."""
+
+@policy_state_cmd.command("init")
+@click.option("--policy", "policy_path", required=True)
+@click.option("--pubkey", default=None, help="Pinned publisher key for bundle-free state.")
+def policy_state_init(policy_path, pubkey):
+    from modelsign.policy import load_policy, initialize_policy_state
+    try:
+        initialize_policy_state(load_policy(policy_path), pubkey=pubkey)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo("Policy state initialized; existing state is never overwritten.")
+
+
+@policy_state_cmd.command("reset")
+@click.option("--policy", "policy_path", required=True)
+@click.option("--pubkey", default=None)
+@click.option("--backup", required=True, help="New audit backup file; never overwritten.")
+@click.option("--reason", required=True)
+@click.option("--confirm-reset", is_flag=True, help="Explicitly authorize resetting observed floors to configured floors.")
+def policy_state_reset(policy_path, pubkey, backup, reason, confirm_reset):
+    from modelsign.policy import load_policy, state_scope
+    from modelsign.policy_state import reset_state
+    if not confirm_reset:
+        raise click.ClickException("state reset requires --confirm-reset; this can permit older artifacts")
+    try:
+        configured = load_policy(policy_path)
+        if configured.state_path is None:
+            raise ValueError("policy has no state_path")
+        floors = {}
+        if configured.expected_model_id is not None and configured.min_security_version is not None:
+            floors[configured.expected_model_id] = configured.min_security_version
+        reset_state(configured.state_path, state_scope(configured, pubkey), floors,
+                    configured.min_bundle_sequence, backup, reason)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo("Policy state reset explicitly; previous state and reason saved in backup.")

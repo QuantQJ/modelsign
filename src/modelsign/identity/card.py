@@ -30,6 +30,8 @@ class ModelCard:
     eval_metrics: Optional[dict] = None
     merge_details: Optional[str] = None
     extra: dict = field(default_factory=dict)
+    model_id: Optional[str] = None
+    security_version: Optional[int] = None
 
     def to_dict(self) -> dict:
         """Convert to dict, excluding None values and empty extra."""
@@ -56,6 +58,17 @@ def validate_card(card: ModelCard) -> None:
     """Validate a ModelCard. Raises ValueError on invalid fields."""
     if not isinstance(card.name, str) or not card.name.strip():
         raise ValueError("name must be a non-empty string")
+
+    reserved = {f.name for f in fields(card)} - {"extra"}
+    if not isinstance(card.extra, dict) or reserved.intersection(card.extra):
+        raise ValueError("extra must not override reserved identity fields")
+    from modelsign.trust_bundle import identifier, integer
+    if card.model_id is not None:
+        identifier(card.model_id, "model_id")
+    if card.security_version is not None:
+        integer(card.security_version, "security_version")
+        if card.model_id is None:
+            raise ValueError("security_version requires model_id")
 
     if card.parent_signature is not None:
         if not _HASH_PATTERN.match(card.parent_signature):
