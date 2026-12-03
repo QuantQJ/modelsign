@@ -1,6 +1,6 @@
 # ModelSign v1.4.0: signed trust bundles and rollback policy
 
-Status: implemented on the v1.4 development branch; not published to PyPI. Baseline: published v1.3.0.
+Status: implemented for v1.4.0. Design baseline: v1.3.0.
 This document records the accepted direction and implementation choices proposed
 by Codex. It is not a claim that v1.3.0 provides these protections.
 

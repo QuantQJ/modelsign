@@ -1,4 +1,4 @@
-# Trust bundles and rollback policy (v1.4 development)
+# Trust bundles and rollback policy (v1.4)
 
 These optional controls extend verification. Existing signatures still verify
 without policy. No online lookup is performed during a model load.

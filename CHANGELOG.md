@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v1.4
+## v1.4.0 (2026-12-03)
 
 - Optional signed trust bundles with pinned roots, exact model grants and current-key revocation policy.
 - Signed model IDs/security versions and deployment floors.
