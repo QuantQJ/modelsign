@@ -77,6 +77,10 @@ def content_digest(content: Any) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
+def _identity_digest(identity: dict) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(identity)).hexdigest()
+
+
 def _message(statement: dict) -> bytes:
     return _PREFIX + canonical_json(statement)
 
@@ -111,7 +115,7 @@ class Attestor:
                 "the model verified only against its own embedded key; "
                 "pass allow_untrusted=True to attest for it anyway"
             )
-        if not model.signature_digest or not model.sha256:
+        if not model.signature_digest or not model.sha256 or not model.signer_key:
             raise AttestationError(
                 "this verification carries no modelsign signature digest "
                 "(an OMS bundle, or a result from an older modelsign)"
@@ -126,11 +130,16 @@ class Attestor:
         self._attestor_key = base64.b64encode(
             public_key_to_bytes(self._key.public_key())
         ).decode("ascii")
+        # signer_key, sha256 and identity_sha256 are what verification
+        # actually established. signature_digest only locates the .sig: it
+        # also spans fields the signature does not authenticate.
         self._model = {
-            "signature_digest": model.signature_digest,
+            "signer_key": model.signer_key,
             "sha256": model.sha256,
+            "identity_sha256": _identity_digest(model.identity),
             "name": model.identity.get("name"),
             "trust": model.trust,
+            "signature_digest": model.signature_digest,
         }
 
     @property
@@ -176,6 +185,8 @@ class AttestationResult:
     request_checked: bool = False
     model_checked: bool = False
     """Whether the attested model was compared with one the caller named."""
+    signer_checked: bool = False
+    """Whether the model's signer was compared with a key the caller trusts."""
 
     def __bool__(self) -> bool:
         return self.verified
@@ -203,6 +214,7 @@ def verify_attestation(
     request: Any = _UNSET,
     model_sig: SigFile | Path | str | None = None,
     signature_digest: str | None = None,
+    model_pubkey: Ed25519PublicKey | Path | str | None = None,
 ) -> AttestationResult:
     """Check an attestation against an attestor key you already trust.
 
@@ -217,11 +229,20 @@ def verify_attestation(
     - ``output`` (and ``request``) — the content you hold, hashed as
       :func:`content_digest` does;
     - ``model_sig`` — the ``.sig`` of the model the output should have come
-      from, or ``signature_digest`` if you hold only its digest.
+      from, or ``signature_digest`` if you hold only its digest;
+    - ``model_pubkey`` — the model signer's key, which you already trust.
+      The attested signer must be that key, and a ``model_sig`` given with
+      it must carry a signature that verifies under it.
 
-    ``output_checked``, ``request_checked`` and ``model_checked`` on the
-    result record which comparisons were made, so a caller cannot mistake
-    "signature valid" for "this output, from this model".
+    A ``.sig`` or digest given without ``model_pubkey`` is compared as a
+    label only: its digest spans fields the model signature does not
+    authenticate, and nothing here has checked who made it. ``model_pubkey``
+    is what ties the attested model to a signer.
+
+    ``output_checked``, ``request_checked``, ``model_checked`` and
+    ``signer_checked`` on the result record which comparisons were made, so a
+    caller cannot mistake "signature valid" for "this output, from this
+    model".
     """
     if isinstance(pubkey, Ed25519PublicKey):
         key = pubkey
@@ -230,6 +251,16 @@ def verify_attestation(
             key = load_public_key(Path(pubkey))
         except Exception as e:
             raise AttestationError(f"could not load public key {pubkey}: {e}") from e
+
+    signer: Ed25519PublicKey | None = None
+    if model_pubkey is not None:
+        if isinstance(model_pubkey, Ed25519PublicKey):
+            signer = model_pubkey
+        else:
+            try:
+                signer = load_public_key(Path(model_pubkey))
+            except Exception as e:
+                raise AttestationError(f"could not load model public key {model_pubkey}: {e}") from e
 
     expected_digest = signature_digest
     expected_sig: SigFile | None = None
@@ -257,6 +288,7 @@ def verify_attestation(
         model = statement["model"]
         if not isinstance(model, dict) or not isinstance(model.get("signature_digest"), str):
             raise ValueError("no model signature digest")
+        attested_signer = _strict_b64(model.get("signer_key"), 32)
         if not isinstance(statement.get("output_sha256"), str):
             raise ValueError("no output hash")
         claimed_key = _strict_b64(statement.get("attestor_key"), 32)
@@ -274,7 +306,7 @@ def verify_attestation(
     if not verify_bytes(message, signature, key):
         return _fail("invalid signature", "the attestation has been altered", statement)
 
-    output_checked = request_checked = model_checked = False
+    output_checked = request_checked = model_checked = signer_checked = False
     try:
         if output is not _UNSET:
             if content_digest(output) != statement["output_sha256"]:
@@ -298,14 +330,33 @@ def verify_attestation(
             )
         if expected_sig is not None and (
             model.get("sha256") != expected_sig.sha256
+            or model.get("identity_sha256") != _identity_digest(expected_sig.identity)
             or model.get("name") != expected_sig.identity.get("name")
         ):
             return _fail(
                 "model mismatch",
-                "attested hash or name disagrees with the signature it names",
+                "attested hash or identity disagrees with the signature it names",
                 statement,
             )
         model_checked = True
+
+    if signer is not None:
+        if attested_signer != public_key_to_bytes(signer):
+            return _fail(
+                "signer mismatch",
+                "the attested model was verified under a different key than the one supplied",
+                statement,
+            )
+        if expected_sig is not None:
+            from modelsign.lineage import verify_signature_only
+
+            if not verify_signature_only(expected_sig, signer):
+                return _fail(
+                    "signer mismatch",
+                    "the model signature supplied does not verify under that key",
+                    statement,
+                )
+        signer_checked = True
 
     return AttestationResult(
         True,
@@ -313,4 +364,5 @@ def verify_attestation(
         output_checked=output_checked,
         request_checked=request_checked,
         model_checked=model_checked,
+        signer_checked=signer_checked,
     )

@@ -39,6 +39,45 @@ def test_verify_result_carries_signature_digest(served):
     assert served["result"].signature_digest == sig_digest(served["sig"])
 
 
+def test_sig_digest_is_malleable_but_the_attested_binding_is_not(served):
+    """Editing unauthenticated .sig fields moves signature_digest, nothing else."""
+    before = Attestor(served["result"], served["spriv"]).model
+    _, attacker_pub = generate_keypair(served["tmp"] / "attacker")
+    from modelsign.crypto.keys import load_public_key, public_key_to_bytes, compute_fingerprint
+    akey = load_public_key(attacker_pub)
+    data = json.loads(open(served["sig"]).read())
+    data["signed_at"] = "2001-01-01T00:00:00Z"
+    data["public_key"] = base64.b64encode(public_key_to_bytes(akey)).decode()
+    data["key_fingerprint"] = compute_fingerprint(akey)
+    open(served["sig"], "w").write(json.dumps(data))
+
+    result = verify_model(served["model"], pubkey=served["vpub"])
+    assert result  # still verifies: neither field is under the signature
+    after = Attestor(result, served["spriv"]).model
+    assert after["signature_digest"] != before["signature_digest"]
+    for k in ("signer_key", "sha256", "identity_sha256", "name"):
+        assert after[k] == before[k]
+    assert after["signer_key"] != data["public_key"]  # the verifying key, not the embedded one
+
+    att = Attestor(result, served["spriv"]).attest("out")
+    ok = verify_attestation(att, pubkey=served["spub"], model_sig=served["sig"],
+                            model_pubkey=served["vpub"])
+    assert ok and ok.signer_checked and ok.model_checked
+    bad = verify_attestation(att, pubkey=served["spub"], model_pubkey=attacker_pub)
+    assert bad.error == "signer mismatch"
+
+
+def test_model_sig_must_verify_under_model_pubkey(served):
+    """A .sig re-made by someone else for the same bytes is not the vendor's."""
+    att = Attestor(served["result"], served["spriv"]).attest("out")
+    _, other_pub = generate_keypair(served["tmp"] / "o2")
+    r = verify_attestation(att, pubkey=served["spub"], model_sig=served["sig"],
+                           model_pubkey=other_pub)
+    assert r.error == "signer mismatch"
+    r = verify_attestation(att, pubkey=served["spub"], model_sig=served["sig"])
+    assert r and r.model_checked and not r.signer_checked
+
+
 def test_failed_verification_has_no_digest(served):
     served["model"].write_bytes(b"tampered")
     result = verify_model(served["model"], pubkey=served["vpub"])
@@ -82,6 +121,8 @@ def test_content_digest_forms():
 @pytest.mark.parametrize("path,value", [
     (("model", "signature_digest"), "sha256:" + "0" * 64),
     (("model", "name"), "Other"),
+    (("model", "signer_key"), base64.b64encode(b"k" * 32).decode()),
+    (("model", "identity_sha256"), "sha256:" + "0" * 64),
     (("output_sha256",), "sha256:" + "0" * 64),
     (("issued_at",), "2020-01-01T00:00:00Z"),
     (("nonce",), "00"),
@@ -135,7 +176,8 @@ def test_refuses_to_attest_for_unverified_or_untrusted_model(served):
 
 
 def test_refuses_a_result_without_a_signature_digest(served):
-    bare = VerifyResult(verified=True, model="m", trust="pubkey", sha256="sha256:00")
+    bare = VerifyResult(verified=True, model="m", trust="pubkey", sha256="sha256:00",
+                        signature_digest="sha256:00")
     with pytest.raises(AttestationError):
         Attestor(bare, served["spriv"])
 
@@ -149,6 +191,7 @@ def test_refuses_a_result_without_a_signature_digest(served):
     lambda a: a["statement"].__setitem__("version", True),
     lambda a: a["statement"].__setitem__("model", None),
     lambda a: a["statement"].__setitem__("attestor_key", "!!"),
+    lambda a: a["statement"]["model"].pop("signer_key"),
     lambda a: a.__setitem__("signature", base64.b64encode(b"short").decode()),
 ])
 def test_malformed_input_is_a_failed_result_not_an_exception(served, mutate):
@@ -179,10 +222,12 @@ def test_cli_verify_attestation(served):
     out_file = served["tmp"] / "out.bin"; out_file.write_bytes(b"the output bytes")
     runner = CliRunner()
     ok = runner.invoke(main, ["verify-attestation", str(att_file), "--pubkey", str(served["spub"]),
-                              "--output", str(out_file), "--model-sig", served["sig"], "--json"])
+                              "--output", str(out_file), "--model-sig", served["sig"],
+                              "--model-pubkey", str(served["vpub"]), "--json"])
     assert ok.exit_code == 0, ok.output
     body = json.loads(ok.output)
     assert body["verified"] and body["output_checked"] and body["model_checked"]
+    assert body["signer_checked"]
 
     out_file.write_bytes(b"something else")
     bad = runner.invoke(main, ["verify-attestation", str(att_file), "--pubkey", str(served["spub"]),

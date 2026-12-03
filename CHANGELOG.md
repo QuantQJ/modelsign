@@ -4,7 +4,9 @@
 
 - Runtime attestations (`modelsign.attest`): a serving process signs, per output,
   a statement naming the verified model's signature digest and the output's hash.
-- `VerifyResult.signature_digest`, set when a modelsign signature verifies.
+- `VerifyResult.signature_digest` and `signer_key` (the key that verified), set on success.
+- Attestations bind the verifying key, computed hash and identity hash; the
+  signature digest is carried as a label only, since it spans unauthenticated fields.
 - `modelsign verify-attestation` for checking one against an output and a `.sig`.
 - An attestation is a claim by the attestor key's holder, not proof of computation.
 

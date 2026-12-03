@@ -92,9 +92,19 @@ class VerifyResult:
     signature_digest: Optional[str] = None
     """Digest of the signature that verified (``sig_digest``), set on success.
 
-    It covers the signer's full public key, the model hash and the identity
-    card, so it names one signed model exactly. :mod:`modelsign.attest` binds
-    served outputs to it.
+    It identifies the ``.sig`` as presented, and that includes fields the
+    signature does not authenticate: ``signed_at``, the embedded public key,
+    the ``file`` label and the manifest listing. Someone who can edit the
+    ``.sig`` can change this digest without breaking verification, so use it
+    to find a signature, and rely on ``signer_key``, ``sha256`` and
+    ``identity`` for what was actually checked.
+    """
+
+    signer_key: Optional[str] = None
+    """Base64 raw bytes of the key the signature verified under, on success.
+
+    This is the key that did the verifying — the caller's or the keyring's —
+    never the one embedded in the ``.sig``, unless ``trust`` is ``embedded``.
     """
 
     @property
@@ -470,6 +480,7 @@ def verify_model(
         verified=True,
         timestamp=timestamp_result,
         signature_digest=sig_digest(sig),
+        signer_key=base64.b64encode(public_key_to_bytes(key)).decode("ascii"),
         model=str(model_path),
         sha256=f"sha256:{model_hash}",
         fingerprint=fingerprint,

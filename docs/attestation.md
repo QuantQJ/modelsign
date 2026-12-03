@@ -27,10 +27,12 @@ is not the model-signing key: the two make different claims.
     "type": "modelsign-attestation",
     "version": 1,
     "model": {
-      "signature_digest": "sha256:<sig_digest of the model's .sig>",
-      "sha256": "sha256:<model or manifest hash>",
+      "signer_key": "<base64 raw Ed25519 key the model verified under>",
+      "sha256": "sha256:<model or manifest hash, as computed>",
+      "identity_sha256": "sha256:<canonical JSON of the signed identity card>",
       "name": "<name from the signed identity card>",
-      "trust": "pubkey | keyring | embedded"
+      "trust": "pubkey | keyring | embedded",
+      "signature_digest": "sha256:<sig_digest of the model's .sig>"
     },
     "output_sha256": "sha256:<hex>",
     "request_sha256": "sha256:<hex>",
@@ -44,9 +46,16 @@ is not the model-signing key: the two make different claims.
 
 The signature is over `b"modelsign-attestation-v1\x00" + canonical_json(statement)`,
 with RFC 8785 canonical JSON. `request_sha256` is present only when a request
-was given. `signature_digest` is the same digest lineage and approvals use; it
-covers the signer's full public key, the model hash and the identity card, and
-it does not change when approvals or a timestamp are appended.
+was given.
+
+`signer_key`, `sha256` and `identity_sha256` are the values verification
+established: the key that did the verifying (not the one embedded in the
+`.sig`), the hash computed from the bytes on disk, and the identity card the
+signature covers. `signature_digest` is the digest lineage and approvals use.
+It locates the `.sig`, but it also spans fields the model signature does not
+authenticate (`signed_at`, the embedded public key, the `file` label, the
+manifest listing), so someone able to edit the `.sig` can change it without
+breaking verification. Treat it as a label, not as the binding.
 
 Content is hashed as follows: `bytes` as they are, `str` as UTF-8, and any
 other JSON value as its canonical encoding. The verifier must supply the same
@@ -59,20 +68,23 @@ from modelsign.attest import verify_attestation
 
 r = verify_attestation(attestation, pubkey="serving_pub.pem",
                        output=response_body, request=request_body,
-                       model_sig="model.sig")
-r.verified, r.output_checked, r.request_checked, r.model_checked
+                       model_sig="model.sig", model_pubkey="vendor.pem")
+r.verified, r.output_checked, r.request_checked, r.model_checked, r.signer_checked
 ```
 
 ```bash
 modelsign verify-attestation att.json --pubkey serving_pub.pem \
-    --output response.bin --request request.bin --model-sig model.sig --json
+    --output response.bin --request request.bin \
+    --model-sig model.sig --model-pubkey vendor.pem --json
 ```
 
 The key inside the attestation is never used to verify it; it must equal the
 key you supply, compared on whole key bytes, and a non-canonical base64
 encoding is refused. A bad attestation is a falsy result rather than an
 exception. The signature alone shows the attestor made *some* statement, so
-the result records which of output, request and model were actually compared.
+the result records which of output, request, model and signer were actually
+compared. `model_sig` alone is compared as a label; with `model_pubkey` the
+attested signer must be that key and the `.sig` must verify under it.
 The CLI reads `--output` and `--request` as raw bytes.
 
 ## What it does and does not establish

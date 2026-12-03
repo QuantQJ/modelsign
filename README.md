@@ -200,12 +200,14 @@ attestation = attestor.attest(response_body, request=request_body)   # log it, o
 
 ```bash
 modelsign verify-attestation att.json --pubkey serving_pub.pem \
-    --output response.bin --model-sig model.sig
+    --output response.bin --model-sig model.sig --model-pubkey vendor.pem
 ```
 
-The statement carries the model's signature digest (which covers the signer's
-key, the weights' hash and the identity card), the SHA-256 of the output and
-optionally of the request, a nonce and the attestor's key. It holds hashes
+The statement carries what verification established about the model — the key
+it verified under, the weights' hash and the hash of the identity card — plus
+the SHA-256 of the output and optionally of the request, a nonce and the
+attestor's key. `--model-pubkey` is what ties the attested model to a signer
+you trust; `--model-sig` alone compares a label. It holds hashes
 only, never the content. See [docs/attestation.md](docs/attestation.md) for
 the exact format.
 
