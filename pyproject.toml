@@ -27,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 middleware = ["fastapi>=0.100"]
 timestamp = ["asn1crypto>=1.5.1"]
+aws-kms = ["boto3>=1.40.0"]
 dev = ["pytest>=7.0", "pytest-cov", "mypy"]
 
 [project.scripts]
@@ -61,4 +62,8 @@ testpaths = ["tests"]
 
 [[tool.mypy.overrides]]
 module = ["asn1crypto.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*"]
 ignore_missing_imports = true

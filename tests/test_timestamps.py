@@ -315,3 +315,31 @@ def test_total_network_deadline_preserves_signature(tmp_model_file, tmp_keypair,
         assert path.read_bytes() == original
     finally:
         server.shutdown(); server.server_close(); thread.join()
+
+
+def test_aws_signer_composes_with_timestamp_policy(tmp_model_file,tmp_keypair,tsa):
+    import boto3
+    from botocore.stub import Stubber
+    from modelsign.crypto.aws_kms import AwsKmsSigner
+    from modelsign.api import _message_for
+    from modelsign.formats.single import hash_file
+    from modelsign.identity.canonical import canonical_json
+    from modelsign.approvals import build_approval_message
+    arn='arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012'
+    algorithm='ED25519_SHA_512'
+    client=boto3.client('kms',region_name='us-east-1',aws_access_key_id='testing',aws_secret_access_key='testing')
+    key=tmp_keypair['key']
+    with Stubber(client) as stub:
+        stub.add_response('get_public_key',{'KeyId':arn,'PublicKey':key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo),'KeySpec':'ECC_NIST_EDWARDS25519','KeyUsage':'SIGN_VERIFY','SigningAlgorithms':[algorithm]},{'KeyId':arn})
+        signer=AwsKmsSigner(arn,client=client)
+        message=_message_for(tmp_model_file,hash_file(tmp_model_file),canonical_json({'name':'KMS timestamp'}),name=tmp_model_file.name)
+        stub.add_response('sign',{'KeyId':arn,'Signature':key.sign(message),'SigningAlgorithm':algorithm},{'KeyId':arn,'Message':message,'MessageType':'RAW','SigningAlgorithm':algorithm})
+        sig=sign_model(tmp_model_file,name='KMS timestamp',signer=signer,timestamp=tsa['url'],tsa_ca=tsa['ca'])
+        assert require_verified(tmp_model_file,pubkey=tmp_keypair['public'],require_timestamp=True,tsa_ca=tsa['ca'])
+        when='2026-12-03T00:00:00Z'
+        message=build_approval_message(role='release',approver='',signature_digest=sig_digest(sig),approved_at=when,index=0,prev_digest='')
+        stub.add_response('sign',{'KeyId':arn,'Signature':key.sign(message),'SigningAlgorithm':algorithm},{'KeyId':arn,'Message':message,'MessageType':'RAW','SigningAlgorithm':algorithm})
+        approve(tmp_model_file,role='release',signer=signer,when=when,timestamp=tsa['url'],tsa_ca=tsa['ca'])
+        assert require_verified(tmp_model_file,pubkey=tmp_keypair['public'],require_timestamp=True,tsa_ca=tsa['ca'])
+        assert read_approvals(default_sig_path(tmp_model_file),pubkeys=[tmp_keypair['public']])[0].ok
+        stub.assert_no_pending_responses()

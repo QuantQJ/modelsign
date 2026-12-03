@@ -147,7 +147,9 @@ def _find_pubkey_for_private(priv_path: Path) -> Path:
 )
 @click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
 @click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
-def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timestamp, tsa_ca):
+@click.option("--kms-key-id", default=None, help="Existing AWS KMS Ed25519 key ARN, ID or alias (exclusive with --key).")
+@click.option("--aws-region", default=None, help="AWS region for KMS; otherwise use SDK configuration.")
+def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timestamp, tsa_ca, kms_key_id, aws_region):
     """Sign a model file or directory."""
     model_path = Path(model_path)
 
@@ -165,11 +167,13 @@ def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timest
     sig_path = Path(out_path) if out_path else default_sig_path(model_path)
 
     try:
+        signer = _kms_signer(kms_key_id, aws_region, key_path)
         sig = sign_model(
             model_path,
             card=card,
             name=name,
             key=key_path,
+            signer=signer,
             sig_path=sig_path,
             parent=parent_sig,
             timestamp=timestamp,
@@ -610,7 +614,9 @@ def lineage(model_path, sig_path, search, pubkey_path, require_complete, output_
 @click.option("--sig", "sig_path", default=None, help="Path to .sig file (default: MODEL.sig).")
 @click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
 @click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
-def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
+@click.option("--kms-key-id", default=None, help="Existing AWS KMS Ed25519 key ARN, ID or alias (exclusive with --key).")
+@click.option("--aws-region", default=None, help="AWS region for KMS; otherwise use SDK configuration.")
+def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca, kms_key_id, aws_region):
     """Countersign a model's signature as an approver.
 
     An approval is appended to the .sig and signed over that signature's
@@ -621,9 +627,11 @@ def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
     from modelsign.approvals import ApprovalError, approve as add_approval
 
     try:
+        signer = _kms_signer(kms_key_id, aws_region, key_path)
         approval = add_approval(
             model_path,
-            key=key_path or (DEFAULT_KEY_DIR / "private.pem"),
+            key=None if signer is not None else key_path or (DEFAULT_KEY_DIR / "private.pem"),
+            signer=signer,
             role=role,
             approver=approver,
             sig_path=sig_path,
@@ -640,3 +648,14 @@ def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
         click.echo(f"Approver:    {approval.approver}")
     click.echo(f"Key:         {approval.key_fingerprint}")
     click.echo(f"At:          {approval.approved_at}")
+
+
+def _kms_signer(key_id, region, local_key):
+    if key_id is not None and local_key is not None:
+        raise ValueError("--key and --kms-key-id are mutually exclusive")
+    if region is not None and key_id is None:
+        raise ValueError("--aws-region requires --kms-key-id")
+    if key_id is None:
+        return None
+    from modelsign.crypto.aws_kms import AwsKmsSigner
+    return AwsKmsSigner(key_id, region_name=region)
