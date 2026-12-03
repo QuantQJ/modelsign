@@ -141,6 +141,8 @@ def approve(
     approver: str = "",
     sig_path: Path | str | None = None,
     when: str | None = None,
+    timestamp: str | None = None,
+    tsa_ca: Path | str | None = None,
 ) -> Approval:
     """Append an approval to a model's signature.
 
@@ -200,6 +202,10 @@ def approve(
     }
     existing.append(record)
     sig.approvals = existing
+    sig.timestamp = None  # The previous token binds the previous approval chain.
+    if timestamp is not None:
+        from modelsign.timestamps import request_timestamp
+        sig.timestamp = request_timestamp(sig, url=timestamp, tsa_ca=tsa_ca)
     write_sig(sig, sig_file)
 
     return Approval(

@@ -46,6 +46,8 @@ def require_verified(
     keyring_dir: Path | str | None = None,
     allow_embedded: bool = False,
     allow_unbound_names: bool = False,
+    require_timestamp: bool = False,
+    tsa_ca: Path | str | None = None,
 ) -> VerifyResult:
     """Verify a model or raise :class:`LoadBlocked`.
 
@@ -66,6 +68,8 @@ def require_verified(
             keyring_dir=keyring_dir,
             require_trusted=not allow_embedded,
             require_name_binding=not allow_unbound_names,
+            require_timestamp=require_timestamp,
+            tsa_ca=tsa_ca,
         )
     except VerifyError as e:
         raise LoadBlocked(f"refused {Path(model_path).name}: {e}") from e
@@ -99,9 +103,13 @@ class _HubGuard:
             keyring_dir=self.policy.get("keyring_dir"),
             allow_embedded=bool(self.policy.get("allow_embedded", False)),
             allow_unbound_names=bool(self.policy.get("allow_unbound_names", False)),
+            require_timestamp=bool(self.policy.get("require_timestamp", False)),
+            tsa_ca=self.policy.get("tsa_ca"),
         )
 
     def _check_oms(self, path: Path, bundle: Path) -> None:
+        if self.policy.get("require_timestamp"):
+            raise LoadBlocked("RFC 3161 timestamp policy is not supported for OMS bundles")
         try:
             result = verify_bundle(
                 path,
@@ -118,7 +126,7 @@ class _HubGuard:
             )
 
     def _unsigned(self, path: Path, unsigned: list[Path] | None = None) -> None:
-        if self.allow_unsigned:
+        if self.allow_unsigned and not self.policy.get("require_timestamp"):
             return
         if unsigned:
             names = ", ".join(sorted(str(f.relative_to(path)) for f in unsigned[:5]))
@@ -386,6 +394,8 @@ def install(
     allow_embedded: bool = False,
     allow_unsigned: bool = False,
     allow_unbound_names: bool = False,
+    require_timestamp: bool = False,
+    tsa_ca: Path | str | None = None,
     allow_per_file: bool = False,
     cover_local: bool = True,
 ) -> None:
@@ -412,6 +422,8 @@ def install(
         "allow_unbound_names": allow_unbound_names,
         "allow_per_file": allow_per_file,
         "cover_local": cover_local,
+        "require_timestamp": require_timestamp,
+        "tsa_ca": tsa_ca,
     }
 
     if _active is not None:
