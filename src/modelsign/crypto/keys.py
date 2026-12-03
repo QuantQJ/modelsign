@@ -2,7 +2,8 @@
 
 import hashlib
 import os
-import shutil
+import re
+import tempfile
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -26,22 +27,34 @@ def generate_keypair(key_dir: Path) -> tuple[Path, Path]:
     priv_path = key_dir / "private.pem"
     pub_path = key_dir / "public.pem"
 
+    if priv_path.is_symlink() or pub_path.is_symlink():
+        raise ValueError("key paths must not be symlinks")
+    if priv_path.exists() != pub_path.exists():
+        raise ValueError("incomplete key pair exists; refusing to overwrite key material")
     if priv_path.exists() and pub_path.exists():
+        private_public = public_key_to_bytes(load_private_key(priv_path).public_key())
+        if private_public != public_key_to_bytes(load_public_key(pub_path)):
+            raise ValueError("existing public and private keys do not match")
         return priv_path, pub_path
 
     private_key = Ed25519PrivateKey.generate()
 
-    priv_path.write_bytes(private_key.private_bytes(
+    private_bytes = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
-    ))
-    os.chmod(priv_path, 0o600)
+    )
+    # Exclusive creation prevents overwrites and mode 0600 applies from creation.
+    fd = os.open(priv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(private_bytes)
 
-    pub_path.write_bytes(private_key.public_key().public_bytes(
+    public_bytes = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    ))
+    )
+    with pub_path.open("xb") as stream:
+        stream.write(public_bytes)
 
     return priv_path, pub_path
 
@@ -82,12 +95,32 @@ def compute_fingerprint(key: Ed25519PublicKey) -> str:
     return f"ed25519:{digest[:FINGERPRINT_HEX_CHARS]}"
 
 
+def _validate_alias(alias: str) -> None:
+    if not isinstance(alias, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", alias) is None:
+        raise ValueError("alias must start with a letter or digit and contain only letters, digits, _, . or -")
+
+
 def keyring_add(keyring_dir: Path, pubkey_path: Path, alias: str) -> None:
     """Add a public key to the trusted keyring."""
+    _validate_alias(alias)
     keyring_dir = Path(keyring_dir)
     keyring_dir.mkdir(parents=True, exist_ok=True)
     dest = keyring_dir / f"{alias}.pem"
-    shutil.copy2(pubkey_path, dest)
+    if dest.is_symlink():
+        raise ValueError("keyring destination must not be a symlink")
+    # Validate the key before changing trust state.
+    key = load_public_key(pubkey_path)
+    encoded = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    # Atomic replacement also avoids writing through a hardlink and leaves
+    # the existing key intact if serialization or writing fails.
+    fd, temporary = tempfile.mkstemp(prefix=".key-", dir=keyring_dir)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+        os.replace(temporary, dest)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def keyring_list(keyring_dir: Path) -> list[dict]:
@@ -117,6 +150,7 @@ def keyring_list(keyring_dir: Path) -> list[dict]:
 
 def keyring_remove(keyring_dir: Path, alias: str) -> None:
     """Remove a key from the trusted keyring by alias."""
+    _validate_alias(alias)
     target = Path(keyring_dir) / f"{alias}.pem"
     if target.exists():
         target.unlink()

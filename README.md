@@ -335,14 +335,14 @@ Apache 2.0
 Optional timestamps bind the model signature and current approval chain to a
 trusted TSA time. See [the timestamp guide](docs/timestamps.md) for installation,
 `--timestamp`, `--require-timestamp`, explicit CA trust and offline verification.
-Install with `pip install "modelsign[timestamp]==1.2.0"` and OpenSSL 3. `signed_at` remains
+Install with `pip install "modelsign[timestamp]==1.3.0"` and OpenSSL 3. `signed_at` remains
 self-reported; timestamps do not implement key revocation or prevent replay of
-older valid releases. KMS signing is separate work.
+older valid releases.
 
-## AWS KMS signing (development branch)
+## AWS KMS signing (experimental, v1.3.0)
 
 An optional AWS KMS backend signs through an existing pure-Ed25519 key while
 keeping verification offline. See [the KMS guide](docs/aws-kms.md) for the signer
 interface, optional SDK extra, IAM requirements and 4,096-byte signing-message
 limit. This backend has SDK-contract tests, not live AWS validation, and is
-separate from the v1.2.0 timestamp release.
+available through `pip install "modelsign[aws-kms]==1.3.0"`.

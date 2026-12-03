@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## v1.3.0 (2026-12-03)
+
+- Optional AWS KMS Ed25519 signing for models and approvals; pinned key/algorithm,
+  local verification of responses, offline verification, optional SDK dependency.
+  Experimental: tested through the SDK boundary, not against a live AWS key.
+- Reject malformed attestation schemas and handle invalid Unicode as a controlled error.
+- Malformed signature metadata fails verification instead of raising during digest generation.
+- Key generation refuses incomplete or mismatched pairs, uses exclusive creation,
+  and restricts private-key permissions from the moment of creation.
+- Keyring aliases cannot escape their directory; writes validate keys, reject symlink
+  destinations, and atomically replace entries without modifying hardlinked files.
 
 - Runtime attestations (`modelsign.attest`): a serving process signs, per output,
   a statement naming the verified model's signature digest and the output's hash.

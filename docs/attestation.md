@@ -96,9 +96,13 @@ neither the statement nor the hashed content has changed since.
 Not established:
 
 - that the computation happened as claimed. Whoever holds the serving key can
-  sign any statement; only trusted hardware attests to execution.
+  sign any statement; this format supplies no independent proof of execution.
 - when it happened. `issued_at` is the attestor's own clock.
 - that the model's signature is itself trustworthy. Check the `.sig` with
   `modelsign verify` under your own key and approval policy.
 - uniqueness. The nonce makes two attestations of one output distinct; it does
   not stop an attestation from being presented twice.
+
+Verification validates required v1 fields, digest encodings, nonce shape, and
+the UTC timestamp syntax even for a signature-only check. Timestamp syntax
+validation does not establish freshness or trust in the serving clock.

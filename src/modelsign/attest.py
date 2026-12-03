@@ -9,8 +9,8 @@ hash of the output.
 Be precise about what that proves. An attestation is a signed *claim by the
 holder of the attestor key* that this output came from that model. It is
 evidence of who said so and that neither the output nor the claim was altered
-afterwards. It is not proof that the computation happened — nothing short of
-trusted hardware gives that — and ``issued_at`` is the attestor's own clock.
+afterwards. It is not proof that the computation happened; no execution-proof mechanism
+is provided here, and ``issued_at`` is the attestor's own clock.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import re
+from datetime import datetime
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,7 +70,10 @@ def content_digest(content: Any) -> str:
     if isinstance(content, (bytes, bytearray, memoryview)):
         raw = bytes(content)
     elif isinstance(content, str):
-        raw = content.encode("utf-8")
+        try:
+            raw = content.encode("utf-8")
+        except UnicodeError as e:
+            raise AttestationError("content is not valid UTF-8 text") from e
     else:
         try:
             raw = canonical_json(content)
@@ -206,6 +211,11 @@ def _strict_b64(value: Any, length: int) -> bytes:
     return raw
 
 
+def _require_digest(value: Any, field: str) -> None:
+    if not isinstance(value, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
+        raise ValueError(f"invalid {field}")
+
+
 def verify_attestation(
     attestation: dict,
     *,
@@ -281,13 +291,27 @@ def verify_attestation(
             raise ValueError("statement is not an object")
         if statement.get("type") != ATTESTATION_TYPE:
             raise ValueError(f"not a {ATTESTATION_TYPE}")
-        if statement.get("version") != ATTESTATION_VERSION or isinstance(
-            statement.get("version"), bool
-        ):
+        if type(statement.get("version")) is not int or statement["version"] != ATTESTATION_VERSION:
             raise ValueError(f"unsupported attestation version {statement.get('version')!r}")
         model = statement["model"]
         if not isinstance(model, dict) or not isinstance(model.get("signature_digest"), str):
             raise ValueError("no model signature digest")
+        for field in ("sha256", "identity_sha256", "signature_digest"):
+            _require_digest(model.get(field), field)
+        if model.get("trust") not in ("pubkey", "keyring", "embedded"):
+            raise ValueError("invalid model trust")
+        if model.get("name") is not None and not isinstance(model["name"], str):
+            raise ValueError("invalid model name")
+        nonce = statement.get("nonce")
+        if not isinstance(nonce, str) or re.fullmatch(r"[0-9a-f]{32}", nonce) is None:
+            raise ValueError("invalid nonce")
+        issued_at = statement.get("issued_at")
+        if not isinstance(issued_at, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", issued_at) is None:
+            raise ValueError("invalid issued_at")
+        datetime.strptime(issued_at, "%Y-%m-%dT%H:%M:%SZ")
+        _require_digest(statement.get("output_sha256"), "output_sha256")
+        if "request_sha256" in statement:
+            _require_digest(statement["request_sha256"], "request_sha256")
         attested_signer = _strict_b64(model.get("signer_key"), 32)
         if not isinstance(statement.get("output_sha256"), str):
             raise ValueError("no output hash")

@@ -326,6 +326,7 @@ def verify_model(
     # failed verification rather than an exception the caller must anticipate.
     try:
         sig = read_sig(sig_file, validate_fingerprint=True)
+        envelope_digest = sig_digest(sig)
     except Exception as e:
         return VerifyResult(
             verified=False,
@@ -488,7 +489,7 @@ def verify_model(
     return VerifyResult(
         verified=True,
         timestamp=timestamp_result,
-        signature_digest=sig_digest(sig),
+        signature_digest=envelope_digest,
         signer_key=base64.b64encode(public_key_to_bytes(key)).decode("ascii"),
         model=str(model_path),
         sha256=f"sha256:{model_hash}",

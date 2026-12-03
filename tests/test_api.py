@@ -364,3 +364,15 @@ def test_a_bad_key_in_the_keyring_does_not_break_verification(
     result = verify_model(signed_file, keyring_dir=keyring)
     assert result
     assert result.trusted_alias == "vendor"
+
+
+@pytest.mark.parametrize('value', ['\ud800', float('nan'), 2**60])
+def test_invalid_envelope_canonicalization_fails_closed(tmp_model_file, tmp_keypair, value):
+    import json
+    sign_model(tmp_model_file, name='test', key=tmp_keypair['private'])
+    path = default_sig_path(tmp_model_file)
+    data = json.loads(path.read_text())
+    data['signed_at'] = value
+    path.write_text(json.dumps(data))
+    result = verify_model(tmp_model_file, pubkey=tmp_keypair['public'])
+    assert not result and result.error == 'malformed sig'

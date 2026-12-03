@@ -47,6 +47,13 @@ def version():
 @click.option("--out", "out_path", default=None, help="Path for private key PEM file.")
 def keygen(out_path):
     """Generate an Ed25519 keypair."""
+    try:
+        _keygen(out_path)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _keygen(out_path):
     if out_path is None:
         priv_path, _ = generate_keypair(DEFAULT_KEY_DIR)
     else:
@@ -71,16 +78,20 @@ def keygen(out_path):
             generate_keypair(priv_path.parent)
         else:
             private_key = Ed25519PrivateKey.generate()
-            priv_path.write_bytes(private_key.private_bytes(
+            private_bytes = private_key.private_bytes(
                 encoding=serialization.Encoding.PEM,
                 format=serialization.PrivateFormat.PKCS8,
                 encryption_algorithm=serialization.NoEncryption(),
-            ))
-            os.chmod(priv_path, 0o600)
-            pub_path.write_bytes(private_key.public_key().public_bytes(
+            )
+            fd = os.open(priv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(private_bytes)
+            public_bytes = private_key.public_key().public_bytes(
                 encoding=serialization.Encoding.PEM,
                 format=serialization.PublicFormat.SubjectPublicKeyInfo,
-            ))
+            )
+            with pub_path.open("xb") as stream:
+                stream.write(public_bytes)
 
     fingerprint = compute_fingerprint(load_private_key(priv_path).public_key())
     click.echo(f"Private key: {priv_path}")

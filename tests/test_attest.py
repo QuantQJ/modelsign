@@ -125,7 +125,7 @@ def test_content_digest_forms():
     (("model", "identity_sha256"), "sha256:" + "0" * 64),
     (("output_sha256",), "sha256:" + "0" * 64),
     (("issued_at",), "2020-01-01T00:00:00Z"),
-    (("nonce",), "00"),
+    (("nonce",), "00" * 16),
 ])
 def test_any_edit_to_the_statement_is_detected(served, path, value):
     att = Attestor(served["result"], served["spriv"]).attest("out")
@@ -237,3 +237,41 @@ def test_cli_verify_attestation(served):
     att_file.write_text("not json")
     assert runner.invoke(main, ["verify-attestation", str(att_file),
                                 "--pubkey", str(served["spub"])]).exit_code == 1
+
+
+@pytest.mark.parametrize('path,value', [
+    (('version',), 1.0),
+    (('nonce',), None),
+    (('nonce',), 'not-hex'),
+    (('issued_at',), '2026-02-30T00:00:00Z'),
+    (('issued_at',), None),
+    (('output_sha256',), 'sha256:no'),
+    (('request_sha256',), 12),
+    (('model', 'sha256'), None),
+    (('model', 'identity_sha256'), 'sha256:no'),
+    (('model', 'signature_digest'), ''),
+    (('model', 'trust'), 'trusted-because-I-said-so'),
+])
+def test_rejects_signed_malformed_statement(served, path, value):
+    from modelsign.attest import _message
+    from modelsign.crypto.keys import load_private_key
+    att = Attestor(served['result'], served['spriv']).attest(b'out')
+    node = att['statement']
+    for part in path[:-1]:
+        node = node[part]
+    if value is None:
+        node.pop(path[-1], None)
+    else:
+        node[path[-1]] = value
+    att['signature'] = base64.b64encode(load_private_key(served['spriv']).sign(_message(att['statement']))).decode()
+    result = verify_attestation(att, pubkey=served['spub'])
+    assert not result
+    assert result.error == 'malformed attestation'
+
+
+def test_invalid_unicode_is_a_controlled_content_error(served):
+    att = Attestor(served['result'], served['spriv']).attest(b'out')
+    with pytest.raises(AttestationError):
+        content_digest('\ud800')
+    result = verify_attestation(att, pubkey=served['spub'], output='\ud800')
+    assert not result and result.error == 'unhashable content'

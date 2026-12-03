@@ -1,7 +1,8 @@
-# AWS KMS signing (development branch)
+# AWS KMS signing (experimental)
 
-This backend is separate from the published timestamp release. Install this
-checkout with `pip install '.[aws-kms]'`. It uses an **existing** AWS KMS
+Install with `pip install 'modelsign[aws-kms]==1.3.0'`. This backend has
+SDK-contract tests but has not been validated against a live AWS key.
+It uses an **existing** AWS KMS
 `ECC_NIST_EDWARDS25519` / `SIGN_VERIFY` key and the `ED25519_SHA_512` algorithm.
 It does not create keys, alter IAM, upload PEM keys, or fall back to a local key.
 
@@ -23,7 +24,7 @@ are accepted, but resolved once to a key ARN: each signer instance pins that ARN
 and its exported public key, so alias retargeting does not change the instance.
 
 The existing timestamp flags can be combined with KMS signing; install both
-extras with `pip install '.[aws-kms,timestamp]'` and provide the TSA CA bundle.
+extras with `pip install 'modelsign[aws-kms,timestamp]==1.3.0'` and provide the TSA CA bundle.
 
 ```python
 from modelsign.api import sign_model
