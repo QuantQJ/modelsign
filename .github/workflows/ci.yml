@@ -36,7 +36,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: pip install -e ".[dev,timestamp]"
+        run: pip install -e ".[dev,timestamp,aws-kms]"
 
       - name: Run tests
         run: pytest tests/ -v --tb=short

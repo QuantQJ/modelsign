@@ -36,6 +36,7 @@ from modelsign.formats.single import hash_file
 from modelsign.identity.canonical import canonical_json
 from modelsign.identity.card import ModelCard, validate_card
 from modelsign.sig import SigFile, read_sig, sig_digest, write_sig
+from modelsign.crypto.signers import Ed25519Signer, validate_signer
 
 DEFAULT_KEY_DIR = Path.home() / ".modelsign"
 
@@ -173,6 +174,7 @@ def sign_model(
     card: ModelCard | dict | None = None,
     name: str | None = None,
     key: Ed25519PrivateKey | Path | str | None = None,
+    signer: Ed25519Signer | None = None,
     sig_path: Path | str | None = None,
     parent: Path | str | SigFile | None = None,
     write: bool = True,
@@ -183,6 +185,8 @@ def sign_model(
 
     Provide either ``card`` (full identity) or ``name``. ``key`` may be a
     loaded private key or a path to a PEM; it defaults to the keygen location.
+    Alternatively provide an Ed25519 ``signer`` backend, mutually exclusive with
+    ``key``. Verification remains offline against the resulting public key.
 
     ``parent`` is the signature of the model this one was derived from; its
     digest is recorded in the card as ``parent_signature``, which
@@ -196,7 +200,12 @@ def sign_model(
     if not model_path.exists():
         raise VerifyError(f"model not found: {model_path}")
 
-    if isinstance(key, Ed25519PrivateKey):
+    private_key: Ed25519Signer
+    if signer is not None:
+        if key is not None:
+            raise VerifyError("key and signer are mutually exclusive")
+        private_key = validate_signer(signer)
+    elif isinstance(key, Ed25519PrivateKey):
         private_key = key
     else:
         priv_path = Path(key).expanduser() if key is not None else DEFAULT_KEY_DIR / "private.pem"
@@ -234,7 +243,7 @@ def sign_model(
         modelsign_version="2.0",
         file=model_path.name,
         sha256=f"sha256:{model_hash}",
-        signature=base64.b64encode(sign_bytes(message, private_key)).decode("ascii"),
+        signature=base64.b64encode(sign_bytes(message, private_key, public_key=pub_key)).decode("ascii"),
         algorithm="ed25519",
         signed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         public_key=base64.b64encode(public_key_to_bytes(pub_key)).decode("ascii"),

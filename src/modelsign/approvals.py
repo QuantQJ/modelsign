@@ -47,6 +47,7 @@ from modelsign.crypto.sign import _length_prefixed, sign_bytes
 from modelsign.crypto.verify import verify_bytes
 from modelsign.identity.canonical import canonical_json
 from modelsign.sig import SigFile, read_sig, sig_digest, write_sig
+from modelsign.crypto.signers import Ed25519Signer, validate_signer
 
 __all__ = [
     "Approval",
@@ -136,7 +137,8 @@ class Approval:
 def approve(
     model_path: Path | str,
     *,
-    key: Ed25519PrivateKey | Path | str,
+    key: Ed25519PrivateKey | Path | str | None = None,
+    signer: Ed25519Signer | None = None,
     role: str,
     approver: str = "",
     sig_path: Path | str | None = None,
@@ -162,7 +164,15 @@ def approve(
     sig = read_sig(sig_file)
     digest = sig_digest(sig)
 
-    private_key = key if isinstance(key, Ed25519PrivateKey) else load_private_key(Path(key))
+    private_key: Ed25519Signer
+    if signer is not None:
+        if key is not None:
+            raise ApprovalError("key and signer are mutually exclusive")
+        private_key = validate_signer(signer)
+    elif key is not None:
+        private_key = key if isinstance(key, Ed25519PrivateKey) else load_private_key(Path(key))
+    else:
+        raise ApprovalError("provide key or signer for approval")
     public_key = private_key.public_key()
     approved_at = when or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -198,7 +208,7 @@ def approve(
         "prev": prev_digest,
         "public_key": base64.b64encode(public_key_to_bytes(public_key)).decode("ascii"),
         "key_fingerprint": fingerprint,
-        "signature": base64.b64encode(sign_bytes(message, private_key)).decode("ascii"),
+        "signature": base64.b64encode(sign_bytes(message, private_key, public_key=public_key)).decode("ascii"),
     }
     existing.append(record)
     sig.approvals = existing
