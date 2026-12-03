@@ -86,6 +86,9 @@ class VerifyResult:
     path, so a file cannot be added, removed or moved within it.
     """
 
+    timestamp: Optional[dict] = None
+    """Verified TSA result, or None when timestamp policy was not checked."""
+
     @property
     def trusted(self) -> bool:
         """True only when the signing identity was checked against a known key."""
@@ -155,6 +158,8 @@ def sign_model(
     sig_path: Path | str | None = None,
     parent: Path | str | SigFile | None = None,
     write: bool = True,
+    timestamp: str | None = None,
+    tsa_ca: Path | str | None = None,
 ) -> SigFile:
     """Sign a model file or directory and return the signature.
 
@@ -165,6 +170,9 @@ def sign_model(
     digest is recorded in the card as ``parent_signature``, which
     :mod:`modelsign.lineage` walks. An explicit ``parent_signature`` already
     in the card wins.
+
+    ``timestamp`` is an RFC 3161 endpoint; it requires a trusted ``tsa_ca``
+    PEM bundle. The token is validated before any signature file is written.
     """
     model_path = Path(model_path).expanduser()
     if not model_path.exists():
@@ -217,6 +225,9 @@ def sign_model(
         manifest=manifest,
     )
 
+    if timestamp is not None:
+        from modelsign.timestamps import request_timestamp
+        sig.timestamp = request_timestamp(sig, url=timestamp, tsa_ca=tsa_ca)
     if write:
         write_sig(sig, bundle_sig_path)
     return sig
@@ -252,6 +263,8 @@ def verify_model(
     keyring_dir: Path | str | None = None,
     require_trusted: bool = True,
     require_name_binding: bool = True,
+    require_timestamp: bool = False,
+    tsa_ca: Path | str | None = None,
 ) -> VerifyResult:
     """Verify a model against its signature.
 
@@ -268,6 +281,10 @@ def verify_model(
     single file is rejected, because that format leaves the filename out of
     the signed message. Pass False only for old signatures you cannot
     re-sign.
+
+    ``require_timestamp`` requires an RFC 3161 token for the current envelope
+    and an explicit ``tsa_ca`` bundle. Supplying just the bundle checks a token
+    if present. Verification is offline and separate from key revocation.
     """
     model_path = Path(model_path).expanduser()
     sig_file = Path(sig_path).expanduser() if sig_path else default_sig_path(model_path)
@@ -432,8 +449,18 @@ def verify_model(
             paths_bound=paths_bound,
         )
 
+    timestamp_result = None
+    if require_timestamp or (tsa_ca is not None and sig.timestamp is not None):
+        from modelsign.timestamps import TimestampError, verify_timestamp
+        try:
+            timestamp_result = verify_timestamp(sig, tsa_ca=tsa_ca)
+        except (TimestampError, ValueError, TypeError) as e:
+            return VerifyResult(verified=False, model=str(model_path),
+                                error="timestamp", detail=str(e))
+
     return VerifyResult(
         verified=True,
+        timestamp=timestamp_result,
         model=str(model_path),
         sha256=f"sha256:{model_hash}",
         fingerprint=fingerprint,

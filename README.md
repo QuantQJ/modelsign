@@ -288,9 +288,18 @@ Use OMS when you need keyless signing tied to a CI identity, a transparency log,
 
 - Key compromise — your key, your responsibility
 - Model safety, fairness, or legal compliance
-- Cryptographic timestamping; `signed_at` is metadata, not proof (no RFC 3161 timestamp)
+- Revocation and historical archive validation; `signed_at` remains metadata. Optional RFC 3161 envelope timestamps are described below.
 - Pickle and deserialization attacks inside a correctly signed file
 
 ## License
 
 Apache 2.0
+
+## RFC 3161 timestamps (v1.2.0)
+
+Optional timestamps bind the model signature and current approval chain to a
+trusted TSA time. See [the timestamp guide](docs/timestamps.md) for installation,
+`--timestamp`, `--require-timestamp`, explicit CA trust and offline verification.
+Install with `pip install "modelsign[timestamp]==1.2.0"` and OpenSSL 3. `signed_at` remains
+self-reported; timestamps do not implement key revocation or prevent replay of
+older valid releases. KMS signing is separate work.

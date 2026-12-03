@@ -145,7 +145,9 @@ def _find_pubkey_for_private(priv_path: Path) -> Path:
     default=None,
     help="Signature of the model this was derived from; recorded as parent_signature.",
 )
-def sign(model_path, name, identity_file, key_path, out_path, parent_sig):
+@click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
+@click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
+def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timestamp, tsa_ca):
     """Sign a model file or directory."""
     model_path = Path(model_path)
 
@@ -170,13 +172,14 @@ def sign(model_path, name, identity_file, key_path, out_path, parent_sig):
             key=key_path,
             sig_path=sig_path,
             parent=parent_sig,
+            timestamp=timestamp,
+            tsa_ca=tsa_ca,
         )
     except VerifyError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
     except ValueError as e:
-        # Only validate_card raises ValueError now; key problems are VerifyError.
-        click.echo(f"Error: invalid identity card: {e}", err=True)
+        click.echo(f"Error: {e}", err=True)
         sys.exit(1)
     except Exception as e:
         click.echo(f"Error: {e}", err=True)
@@ -243,10 +246,12 @@ _FAILURE_LINES = {
     default=False,
     help="Accept a modelsign 1.x signature, which does not cover the filename.",
 )
+@click.option("--require-timestamp", is_flag=True, help="Require a trusted RFC 3161 timestamp of the current envelope.")
+@click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle for offline verification.")
 def verify(
     model_path, sig_path, pubkey_path, output_json, quiet, require_trusted,
     allow_embedded_key, required_roles, approver_keys, min_approvals,
-    allow_unbound_name,
+    allow_unbound_name, require_timestamp, tsa_ca,
 ):
     """Verify a signed model file or directory."""
     model_path = Path(model_path)
@@ -258,6 +263,8 @@ def verify(
             pubkey=pubkey_path,
             require_trusted=not allow_embedded_key,
             require_name_binding=not allow_unbound_name,
+            require_timestamp=require_timestamp,
+            tsa_ca=tsa_ca,
         )
     except VerifyError as e:
         if not quiet:
@@ -309,6 +316,7 @@ def verify(
             "fingerprint": result.fingerprint,
             "trust": trust_label,
             "signed_at": result.signed_at,
+            "timestamp": result.timestamp,
             "identity": result.identity,
             "approvals": [
                 {"role": a.role, "approver": a.approver, "key": a.key_fingerprint}
@@ -331,7 +339,11 @@ def verify(
     ):
         if identity.get(field_name):
             click.echo(f"  {label + ':':<13} {identity[field_name]}")
-    click.echo(f"  Signed:       {result.signed_at} (unverified — no RFC 3161 timestamp)")
+    click.echo(f"  Signed:       {result.signed_at} (self-reported metadata)")
+    if result.timestamp:
+        click.echo(f"  TSA time:     {result.timestamp['gen_time']} (envelope existed by this time)")
+    else:
+        click.echo("  Timestamp:    not verified")
     click.echo(f"  Key:          {result.fingerprint} ({trust_label})")
     for approval in approvals:
         who = approval.approver or approval.trusted_alias or approval.key_fingerprint
@@ -596,7 +608,9 @@ def lineage(model_path, sig_path, search, pubkey_path, require_complete, output_
 @click.option("--role", required=True, help="What is being approved, e.g. 'release-manager'.")
 @click.option("--approver", default="", help="Who is approving, for the record.")
 @click.option("--sig", "sig_path", default=None, help="Path to .sig file (default: MODEL.sig).")
-def approve(model_path, key_path, role, approver, sig_path):
+@click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
+@click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
+def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
     """Countersign a model's signature as an approver.
 
     An approval is appended to the .sig and signed over that signature's
@@ -613,6 +627,8 @@ def approve(model_path, key_path, role, approver, sig_path):
             role=role,
             approver=approver,
             sig_path=sig_path,
+            timestamp=timestamp,
+            tsa_ca=tsa_ca,
         )
     except (ApprovalError, VerifyError, ValueError) as e:
         click.echo(f"Error: {e}", err=True)
