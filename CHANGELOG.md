@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.0 (2026-12-03)
+
+- Optional RFC 3161 timestamps binding a model signature and its current approval chain.
+- `sign`/`approve --timestamp URL --tsa-ca FILE`; failures preserve the existing signature.
+- Offline `verify --require-timestamp` and matching direct/installed guard policy.
+- Explicit TSA roots, OpenSSL 3 verification, optional `timestamp` extra.
+- Bounded HTTP responses and a hard total network deadline.
+- Existing model signatures and lineage digests remain compatible.
+- Tested with local test authorities and the external FreeTSA service.
+- Timestamps do not implement revocation, archival validation or rollback prevention.
+
 ## v1.0.0 (2026-03-25)
 
 Initial release.

@@ -1,7 +1,6 @@
 # RFC 3161 envelope timestamps
 
-This feature is on the RFC 3161 development branch. It is not in the published
-ModelSign 1.1.0 package. Install this checkout with `pip install '.[timestamp]'`.
+Available in ModelSign 1.2.0. Install with `pip install "modelsign[timestamp]==1.2.0"`.
 It requires OpenSSL 3 on PATH; on macOS with Homebrew, for example:
 
 ```bash
@@ -97,3 +96,13 @@ disabled. Use an approved endpoint rather than one supplied by an untrusted mode
 Install `pip install '.[dev,timestamp]'`, ensure OpenSSL 3 is selected, then run
 `pytest` and `mypy`. The timestamp suite runs a local TSA with generated test
 certificates; it needs no external service or production credentials.
+
+## External interoperability check
+
+On 2026-12-03 the release was tested against `https://freetsa.org/tsr` using
+the CA certificate obtained from `https://freetsa.org/files/cacert.pem`, whose
+SHA-256 matched the authority's published fingerprint:
+`2151b61137ffa86bf664691ba67e7da0b19f98c758e3d228d5d8ebf27e044438`.
+Both model-signing and approval timestamps verified; removing the approval from
+the timestamped envelope was rejected. This interoperability check is not a
+guarantee of the service's future availability or an endorsement for every policy.

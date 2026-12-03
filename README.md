@@ -295,11 +295,11 @@ Use OMS when you need keyless signing tied to a CI identity, a transparency log,
 
 Apache 2.0
 
-## RFC 3161 timestamps (development branch)
+## RFC 3161 timestamps (v1.2.0)
 
 Optional timestamps bind the model signature and current approval chain to a
 trusted TSA time. See [the timestamp guide](docs/timestamps.md) for installation,
 `--timestamp`, `--require-timestamp`, explicit CA trust and offline verification.
-This feature is not part of the published 1.1.0 release. `signed_at` remains
+Install with `pip install "modelsign[timestamp]==1.2.0"` and OpenSSL 3. `signed_at` remains
 self-reported; timestamps do not implement key revocation or prevent replay of
 older valid releases. KMS signing is separate work.
