@@ -7,6 +7,8 @@
 - Explicitly initialized POSIX rollback state with locking, atomic updates and cross-model trust sequence memory.
 - Shared API/CLI/guard policy enforcement, including approvals before model-state commits.
 - Offline bundle issuance and explicit state initialization/reset with audit backup.
+- Identity-only policies do not require a security version; version floors and state still do.
+- Preserve operational verification errors (CLI exit 2) and explicit embedded-key verification for approval-only checks.
 
 ## v1.3.0 (2026-12-03)
 

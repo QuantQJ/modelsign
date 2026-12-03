@@ -317,3 +317,32 @@ def test_bundle_changed_during_verification_cannot_commit(setup, monkeypatch):
     result = verify_model(model, policy=policy)
     assert not result and "changed concurrently" in result.detail
     assert json.loads(policy.state_path.read_text())["models"] == {}
+
+
+def test_identity_only_api_and_state_version_requirement(
+    tmp_model_file, tmp_keypair, tmp_path
+):
+    sign_model(
+        tmp_model_file,
+        card={"name": "x", "model_id": "org/model"},
+        key=tmp_keypair["private"],
+    )
+    policy = VerificationPolicy(expected_model_id="org/model")
+    assert verify_model(tmp_model_file, pubkey=tmp_keypair["public"], policy=policy)
+    stateful = replace(policy, state_path=tmp_path / "state")
+    initialize_policy_state(stateful, pubkey=tmp_keypair["public"])
+    result = verify_model(tmp_model_file, pubkey=tmp_keypair["public"], policy=stateful)
+    assert not result and result.error == "policy"
+
+
+def test_policy_api_preserves_operational_and_malformed_errors(
+    tmp_model_file, tmp_keypair
+):
+    from modelsign.api import VerifyError, default_sig_path
+
+    policy = VerificationPolicy(expected_model_id="org/model")
+    with pytest.raises(VerifyError):
+        verify_model(tmp_model_file, policy=policy)
+    default_sig_path(tmp_model_file).write_text("{broken")
+    result = verify_model(tmp_model_file, policy=policy)
+    assert not result and result.error == "malformed sig"

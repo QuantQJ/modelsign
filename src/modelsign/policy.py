@@ -155,10 +155,11 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
     from modelsign.api import (
         _verify_model,
         VerifyResult,
+        VerifyError,
         default_sig_path,
         _resolve_public_key,
     )
-    from modelsign.approvals import require_approval
+    from modelsign.approvals import require_approval, ApprovalError
 
     def failed(e):
         return VerifyResult(False, str(model_path), error="policy", detail=str(e))
@@ -193,7 +194,17 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
         sig_path = Path(
             kwargs.get("sig_path") or default_sig_path(Path(model_path).expanduser())
         ).expanduser()
-        sig = read_sig(sig_path, validate_fingerprint=True)
+        try:
+            sig = read_sig(sig_path, validate_fingerprint=True)
+        except OSError:
+            raise
+        except Exception as e:
+            return VerifyResult(
+                False,
+                str(model_path),
+                error="malformed sig",
+                detail=f"{type(e).__name__}: {e}",
+            )
         if payload is not None:
             supplied = kwargs.get("pubkey")
             if supplied is not None:
@@ -215,13 +226,16 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
             if not instant(entry["valid_from"]) <= now < instant(entry["valid_until"]):
                 raise PolicyError("model signer is outside its validity interval")
             kwargs["pubkey"] = public
-        kwargs["require_trusted"] = True
+        # Approval-only checks retain the caller's legacy trust choice.
+        if policy.expected_model_id is not None:
+            kwargs["require_trusted"] = True
         result = _verify_model(model_path, _sig_snapshot=sig, **kwargs)
         if not result.verified:
             return result
         if policy.expected_model_id is not None:
             if result.identity.get("model_id") != policy.expected_model_id:
                 raise PolicyError("model ID mismatch")
+        if policy.min_security_version is not None or policy.state_path is not None:
             version = integer(
                 result.identity.get("security_version"), "signed security version"
             )
@@ -255,5 +269,7 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
                 bundle_token,
             )
         return result
-    except Exception as e:
+    except (PolicyError, ApprovalError) as e:
         return failed(e)
+    except OSError as e:
+        raise VerifyError(str(e)) from e

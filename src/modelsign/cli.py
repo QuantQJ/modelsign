@@ -304,7 +304,9 @@ def verify(
             policy=applied_policy,
         )
     except VerifyError as e:
-        if not quiet:
+        if output_json:
+            click.echo(json.dumps({"verified": False, "error": "verification", "detail": str(e)}))
+        elif not quiet:
             click.echo(f"Error: {e}", err=True)
         sys.exit(2)
     except Exception as e:
