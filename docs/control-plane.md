@@ -5,8 +5,8 @@ model version floors and disable controls, and serializes accepted model version
 across enrolled clients. Its dashboard manages bundles, policies and credentials
 and displays fleet state and paged audit history.
 
-**Status:** development implementation for 1.5; not included in PyPI 1.4.0.
-Install this branch with "pip install '.[control]'". Clients need only the base
+**Status:** available in ModelSign 1.5.0.
+Install with `pip install "modelsign[control]==1.5.0"`. Clients need only the base
 package; FastAPI/Uvicorn are optional server dependencies.
 
 ## Trust model
@@ -177,3 +177,5 @@ Authenticated endpoints: GET/PUT /v1/bundle, PUT /v1/rules, POST /v1/admit,
 GET /v1/status?offset=0&limit=25, POST /v1/credentials, POST /v1/credentials/revoke.
 Use the Authorization bearer header. No CORS is enabled. Nonce-bound admission
 receipts are not reusable authorization tickets.
+
+Control clients connect directly: environment and system proxy settings are ignored to keep bearer credentials on the configured route. The local state lock remains held during admission. Policies may set `state_lock_timeout_seconds` (default 120, range 1–3600); in central mode it must exceed `control_timeout_seconds` by at least 10 seconds. Both bundle acceptance and model commits use this wait. Size the wait for expected concurrent loads; sustained contention still fails closed on timeout.

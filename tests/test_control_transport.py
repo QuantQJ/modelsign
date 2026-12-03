@@ -67,3 +67,15 @@ def test_transport_requires_credential(endpoint, monkeypatch):
     with pytest.raises(PolicyError, match="credential"):
         request(policy, "GET", "/ok")
     assert paths == []
+
+
+def test_transport_ignores_environment_proxy(endpoint, monkeypatch):
+    policy, paths = endpoint
+    monkeypatch.setenv("http_proxy", policy.control_url)
+    monkeypatch.setenv("https_proxy", policy.control_url)
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setattr("urllib.request.proxy_bypass", lambda host: False)
+    assert request(policy, "GET", "/direct") == {"ok": True}
+    # A proxy receives an absolute URL; a direct connection receives only the path.
+    assert paths == ["/direct"]

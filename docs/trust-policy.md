@@ -81,7 +81,7 @@ before model state advances. Legacy CLI approval flags now use this same pipelin
 
 Enabled policy blocks unsigned fallbacks. Installed policy requires local
 coverage and whole-artifact verification; allow_per_file and cover_local=False
-are rejected with policy. OMS P-256 policy is available in 1.5 development; see [the control-plane guide](control-plane.md). Unsupported native approval/timestamp requirements still reject for OMS.
+are rejected with policy. OMS P-256 policy is available in 1.5.0; see [the control-plane guide](control-plane.md). Unsupported native approval/timestamp requirements still reject for OMS.
 
 ## Current authorization, not historical acceptance
 

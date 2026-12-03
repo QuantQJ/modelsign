@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased — v1.5
+## v1.5.0 (2026-12-03)
 
+- Direct control connections ignore proxy environment settings; configurable state lock waits accommodate slow admissions.
 - Optional self-hosted dashboard, bundle distribution, scoped credentials, audit history and fleet rollback state.
 - Online verifier/guard policy with root pinning, local state, HTTPS and fail-closed admissions.
 - OMS P-256 deployment policy and signed identity/version metadata; schema-2 mixed publisher algorithms.

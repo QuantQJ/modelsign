@@ -153,3 +153,28 @@ def test_fsync_failure_never_returns_success(tmp_path, monkeypatch, failure_at):
     else:
         assert json.loads(p.read_text())["bundle"]["sequence"] == 2
     # A directory-fsync error after replacement reports failure; it never lowers state.
+
+
+@pytest.mark.parametrize("operation", ["bundle", "model"])
+def test_configured_lock_wait_survives_slow_admission(tmp_path, monkeypatch, operation):
+    import fcntl
+    import modelsign.policy_state as state
+
+    path = tmp_path / "state"
+    initialize_state(path, SCOPE, {})
+    clock = [0.0]
+
+    def flock(fd, flags):
+        if clock[0] < 15:
+            raise BlockingIOError()
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    monkeypatch.setattr(state.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        state.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + 1)
+    )
+    if operation == "bundle":
+        accept_bundle(path, SCOPE, 1, D("bundle"), lock_timeout=40)
+    else:
+        commit_model(path, SCOPE, "org/model", 1, D("model"), None, lock_timeout=40)
+    assert clock[0] == 15

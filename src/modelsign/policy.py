@@ -48,6 +48,7 @@ class VerificationPolicy:
     control_token_env: str = "MODELSIGN_CONTROL_TOKEN"
     control_allow_loopback_http: bool = False
     control_timeout_seconds: int = 5
+    state_lock_timeout_seconds: int = 120
 
     def __post_init__(self):
         for name in (
@@ -94,6 +95,17 @@ class VerificationPolicy:
                 raise PolicyError("invalid control token environment name")
         if type(self.control_allow_loopback_http) is not bool:
             raise PolicyError("invalid loopback option")
+        integer(self.control_timeout_seconds, "control timeout")
+        integer(self.state_lock_timeout_seconds, "state lock timeout")
+        if not 1 <= self.state_lock_timeout_seconds <= 3600:
+            raise PolicyError("state lock timeout must be between 1 and 3600 seconds")
+        if (
+            self.control_url is not None
+            and self.state_lock_timeout_seconds < self.control_timeout_seconds + 10
+        ):
+            raise PolicyError(
+                "state lock timeout must exceed control timeout by at least 10 seconds"
+            )
         integer(self.control_timeout_seconds, "control timeout")
         if not 1 <= self.control_timeout_seconds <= 30:
             raise PolicyError("control timeout must be between 1 and 30 seconds")
@@ -224,7 +236,12 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
             scope = state_scope(policy)
             bundle_token = (payload["sequence"], key_id(canonical_json(payload)))
             if policy.state_path is not None:
-                accept_bundle(policy.state_path, scope, *bundle_token)
+                accept_bundle(
+                    policy.state_path,
+                    scope,
+                    *bundle_token,
+                    lock_timeout=policy.state_lock_timeout_seconds,
+                )
         if oms_path is not None:
             from modelsign.oms import (
                 load_ec_public_key,
@@ -376,6 +393,7 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
                 binding,
                 bundle_token,
                 before_commit=before_commit,
+                lock_timeout=policy.state_lock_timeout_seconds,
             )
         return result
     except (PolicyError, ApprovalError) as e:

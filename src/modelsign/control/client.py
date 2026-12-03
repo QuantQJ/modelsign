@@ -8,7 +8,7 @@ import secrets
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from modelsign.identity.canonical import canonical_json
 from modelsign.trust_bundle import MAX_BYTES, PolicyError, _pairs, key_id
 
@@ -77,7 +77,7 @@ def request(policy, method, path, data=None):
         },
     )
     try:
-        with build_opener(NoRedirect()).open(
+        with build_opener(ProxyHandler({}), NoRedirect()).open(
             req, timeout=policy.control_timeout_seconds
         ) as response:
             return parse_document(response.read(MAX_BYTES + 1))
