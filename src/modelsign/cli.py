@@ -640,3 +640,72 @@ def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
         click.echo(f"Approver:    {approval.approver}")
     click.echo(f"Key:         {approval.key_fingerprint}")
     click.echo(f"At:          {approval.approved_at}")
+
+
+@main.command("verify-attestation")
+@click.argument("attestation_file")
+@click.option("--pubkey", "pubkey_path", required=True, help="Trusted attestor public key PEM.")
+@click.option("--output", "output_file", default=None,
+              help="File holding the output; its bytes must match the attested hash.")
+@click.option("--request", "request_file", default=None,
+              help="File holding the request; its bytes must match the attested hash.")
+@click.option("--model-sig", "model_sig", default=None,
+              help=".sig of the model the output should have come from.")
+@click.option("--json", "output_json", is_flag=True, default=False, help="Output JSON.")
+def verify_attestation_cmd(attestation_file, pubkey_path, output_file, request_file,
+                           model_sig, output_json):
+    """Check a runtime attestation: this output, from this signed model.
+
+    An attestation is a claim signed by the serving process's key. Without
+    --output and --model-sig only that claim's signature is checked, and the
+    report says so.
+    """
+    from modelsign.attest import AttestationError, AttestationResult, verify_attestation
+
+    extra = {}
+    try:
+        if output_file is not None:
+            extra["output"] = Path(output_file).expanduser().read_bytes()
+        if request_file is not None:
+            extra["request"] = Path(request_file).expanduser().read_bytes()
+        try:
+            attestation = json.loads(Path(attestation_file).expanduser().read_text())
+        except ValueError as e:
+            result = AttestationResult(False, error="malformed attestation", detail=str(e))
+        else:
+            result = verify_attestation(
+                attestation, pubkey=pubkey_path, model_sig=model_sig, **extra
+            )
+    except (AttestationError, OSError) as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(2)
+
+    model = result.statement.get("model", {}) if isinstance(result.statement, dict) else {}
+    if output_json:
+        click.echo(json.dumps({
+            "verified": result.verified,
+            "error": result.error,
+            "detail": result.detail,
+            "output_checked": result.output_checked,
+            "request_checked": result.request_checked,
+            "model_checked": result.model_checked,
+            "statement": result.statement,
+        }))
+        sys.exit(0 if result.verified else 1)
+
+    if not result.verified:
+        click.echo(f"ATTESTATION FAILED {Path(attestation_file).name}")
+        click.echo(f"  {result.error}: {result.detail}")
+        sys.exit(1)
+
+    def mark(checked):
+        return "matches" if checked else "NOT CHECKED"
+
+    click.echo(f"ATTESTATION VERIFIED {Path(attestation_file).name}")
+    click.echo(f"  Model:    {model.get('name')}  {str(model.get('signature_digest'))[:23]}...")
+    click.echo(f"            {mark(result.model_checked)} (--model-sig)")
+    click.echo(f"  Output:   {mark(result.output_checked)} (--output)")
+    if "request_sha256" in result.statement:
+        click.echo(f"  Request:  {mark(result.request_checked)} (--request)")
+    click.echo(f"  Issued:   {result.statement.get('issued_at')} (attestor's clock)")
+    sys.exit(0)

@@ -182,6 +182,39 @@ them, and `--min-approvals` counts **distinct** approvers: one person in two
 roles is one person. Pinning specific approvers (`require_approval(keys=...)`)
 takes public key PEM paths or key bytes, not fingerprints.
 
+## Runtime attestations
+
+A model signature says what the weights are, not which weights answered a
+request. A serving process can close that gap by signing, for each output, a
+statement that names the model it verified at load:
+
+```python
+from modelsign.guard import require_verified
+from modelsign.attest import Attestor, verify_attestation
+
+result = require_verified("./model", pubkey="vendor.pem")
+attestor = Attestor(result, key="serving.pem")       # refuses an unverified model
+
+attestation = attestor.attest(response_body, request=request_body)   # log it, or return it
+```
+
+```bash
+modelsign verify-attestation att.json --pubkey serving_pub.pem \
+    --output response.bin --model-sig model.sig
+```
+
+The statement carries the model's signature digest (which covers the signer's
+key, the weights' hash and the identity card), the SHA-256 of the output and
+optionally of the request, a nonce and the attestor's key. It holds hashes
+only, never the content. See [docs/attestation.md](docs/attestation.md) for
+the exact format.
+
+Be precise about what this proves: an attestation is a signed **claim by
+whoever holds the serving key** that this output came from that model, and
+evidence that neither was altered afterwards. It is not proof the computation
+happened, which needs trusted hardware, and `issued_at` is the server's own
+clock.
+
 ## OpenSSF Model Signing interoperability
 
 ```bash

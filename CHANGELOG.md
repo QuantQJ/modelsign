@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Runtime attestations (`modelsign.attest`): a serving process signs, per output,
+  a statement naming the verified model's signature digest and the output's hash.
+- `VerifyResult.signature_digest`, set when a modelsign signature verifies.
+- `modelsign verify-attestation` for checking one against an output and a `.sig`.
+- An attestation is a claim by the attestor key's holder, not proof of computation.
+
 ## v1.2.0 (2026-12-03)
 
 - Optional RFC 3161 timestamps binding a model signature and its current approval chain.

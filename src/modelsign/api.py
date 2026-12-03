@@ -89,6 +89,14 @@ class VerifyResult:
     timestamp: Optional[dict] = None
     """Verified TSA result, or None when timestamp policy was not checked."""
 
+    signature_digest: Optional[str] = None
+    """Digest of the signature that verified (``sig_digest``), set on success.
+
+    It covers the signer's full public key, the model hash and the identity
+    card, so it names one signed model exactly. :mod:`modelsign.attest` binds
+    served outputs to it.
+    """
+
     @property
     def trusted(self) -> bool:
         """True only when the signing identity was checked against a known key."""
@@ -461,6 +469,7 @@ def verify_model(
     return VerifyResult(
         verified=True,
         timestamp=timestamp_result,
+        signature_digest=sig_digest(sig),
         model=str(model_path),
         sha256=f"sha256:{model_hash}",
         fingerprint=fingerprint,
