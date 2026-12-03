@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from modelsign.api import TRUST_PUBKEY, VerifyError, VerifyResult
 from modelsign.formats.directory import PARALLEL_THRESHOLD
 from modelsign.formats.single import hash_file
+from modelsign.identity.canonical import canonical_json
 
 BUNDLE_MEDIA_TYPE = "application/vnd.dev.sigstore.bundle.v0.3+json"
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
@@ -246,6 +247,7 @@ def export_bundle(
     ignore_paths: Iterable[str] = DEFAULT_IGNORE_PATHS,
     allow_symlinks: bool = False,
     write: bool = True,
+    identity: dict | None = None,
 ) -> dict:
     """Sign a model into an OMS bundle the model-signing CLI can verify."""
     model_path = Path(model_path)
@@ -285,6 +287,12 @@ def export_bundle(
         ignore_paths=ignore_paths,
         allow_symlinks=allow_symlinks,
     )
+    if identity is not None:
+        from modelsign.trust_bundle import identifier, integer
+        identifier(identity.get("model_id"), "model ID")
+        if "security_version" in identity:
+            integer(identity["security_version"], "security version")
+        statement["predicate"]["modelsign"] = identity
     payload = json.dumps(statement, indent=2).encode("utf-8")
     signature = private_key.sign(pae(payload), ec.ECDSA(hashes.SHA256()))
 
@@ -365,6 +373,8 @@ def verify_bundle(
     *,
     pubkey: ec.EllipticCurvePublicKey | Path | str,
     allow_unsigned: bool = False,
+    policy=None,
+    _bundle_snapshot=None,
 ) -> VerifyResult:
     """Verify a model against an OMS bundle.
 
@@ -373,6 +383,12 @@ def verify_bundle(
     :class:`~modelsign.api.VerifyResult`; a malformed bundle raises
     :class:`OMSError`.
     """
+    if policy is not None:
+        from modelsign.policy import verify_with_policy
+        if allow_unsigned:
+            raise OMSError("policy requires complete artifact coverage")
+        return verify_with_policy(model_path, policy=policy, pubkey=pubkey,
+                                  oms_bundle_path=bundle_path)
     model_path = Path(model_path).expanduser()
     bundle_path = Path(bundle_path).expanduser()
     if not model_path.exists():
@@ -382,7 +398,7 @@ def verify_bundle(
 
     public_key = pubkey if isinstance(pubkey, ec.EllipticCurvePublicKey) else load_ec_public_key(pubkey)
     try:
-        bundle = json.loads(bundle_path.read_text())
+        bundle = _bundle_snapshot if _bundle_snapshot is not None else json.loads(bundle_path.read_text())
     except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
         raise OMSError(f"could not read the bundle at {bundle_path}: {e}") from e
     statement, payload = _statement_from(bundle)
@@ -439,7 +455,8 @@ def verify_bundle(
         model=str(model_path),
         fingerprint=key_hint(public_key)[:16],
         trust=TRUST_PUBKEY,
-        identity={"name": statement["subject"][0]["name"], "format": "oms"},
+        identity={**(predicate.get("modelsign") or {}), "name": statement["subject"][0]["name"], "format": "oms", **({"oms_statement_digest": "sha256:" + hashlib.sha256(canonical_json(statement)).hexdigest()} if "modelsign" in predicate else {})},
+        signer_key=base64.b64encode(public_key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode(),
     )
 
     # Every signed file must be present and unchanged.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from contextlib import contextmanager
+from typing import Callable
 import os
 import re
 from pathlib import Path
@@ -19,7 +20,7 @@ from modelsign.identity.canonical import canonical_json
 
 
 @contextmanager
-def _locked(path: Path):
+def _locked(path: Path, timeout: int = 10):
     try:
         import fcntl
     except ImportError as e:
@@ -30,7 +31,7 @@ def _locked(path: Path):
             raise PolicyError("state must not be a symlink")
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(str(path) + ".lock", flags, 0o600)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -132,11 +133,13 @@ def initialize_state(
         )
 
 
-def accept_bundle(path: Path | str, scope: dict, sequence: int, digest: str) -> None:
+def accept_bundle(
+    path: Path | str, scope: dict, sequence: int, digest: str, *, lock_timeout: int = 10
+) -> None:
     target = Path(path).expanduser().absolute()
     integer(sequence, "bundle sequence")
     _digest(digest, "bundle digest")
-    with _locked(target):
+    with _locked(target, lock_timeout):
         state = _read(target, scope)
         old = state["bundle"]
         if sequence < old["sequence"]:
@@ -155,6 +158,9 @@ def commit_model(
     version: int,
     binding: str,
     bundle: tuple[int, str] | None,
+    *,
+    before_commit: Callable[[], None] | None = None,
+    lock_timeout: int = 10,
 ) -> None:
     target = Path(path).expanduser().absolute()
     integer(version, "security version")
@@ -163,7 +169,7 @@ def commit_model(
         integer(bundle[0], "bundle sequence")
         _digest(bundle[1], "bundle digest")
     identifier(model_id, "model_id")
-    with _locked(target):
+    with _locked(target, lock_timeout):
         state = _read(target, scope)
         if bundle is not None and state["bundle"] != {
             "sequence": bundle[0],
@@ -178,6 +184,8 @@ def commit_model(
                 raise PolicyError(
                     "model version reused with different content or identity"
                 )
+        if before_commit is not None:
+            before_commit()
         record = {"version": version, "binding": binding}
         if old != record:
             state["models"][model_id] = record

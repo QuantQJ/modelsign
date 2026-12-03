@@ -489,10 +489,16 @@ def oms_keygen(key_dir):
 @click.option("--out", default=None, help="Bundle path (default: model.sig beside the model).")
 @click.option("--name", default=None, help="Model name recorded in the statement.")
 @click.option("--allow-symlinks", is_flag=True, default=False, help="Follow symlinks.")
-def oms_export(model_path, key_path, out, name, allow_symlinks):
+@click.option("--model-id",default=None,help="Model ID authenticated in the DSSE predicate.")
+@click.option("--security-version",type=click.IntRange(min=0),default=None)
+def oms_export(model_path, key_path, out, name, allow_symlinks, model_id, security_version):
     """Sign a model into an OMS bundle any OMS verifier can read."""
     from modelsign.oms import DEFAULT_BUNDLE_NAME, OMSError, export_bundle
-
+    if security_version is not None and model_id is None:
+        raise click.UsageError("--security-version requires --model-id")
+    identity = None if model_id is None else {"model_id":model_id}
+    if identity is not None and security_version is not None:
+        identity["security_version"] = security_version
     try:
         export_bundle(
             model_path,
@@ -500,6 +506,7 @@ def oms_export(model_path, key_path, out, name, allow_symlinks):
             name=name,
             out=out,
             allow_symlinks=allow_symlinks,
+            identity=identity,
         )
     except (OMSError, VerifyError) as e:
         click.echo(f"Error: {e}", err=True)
@@ -517,7 +524,8 @@ def oms_export(model_path, key_path, out, name, allow_symlinks):
 @click.option("--pubkey", "pubkey_path", required=True, help="ECDSA public key PEM.")
 @click.option("--json", "output_json", is_flag=True, default=False, help="Output JSON.")
 @click.option("--quiet", is_flag=True, default=False, help="Exit code only.")
-def oms_verify(model_path, bundle_path, pubkey_path, output_json, quiet):
+@click.option("--policy","policy_path",default=None,help="Deployment policy JSON, including optional central control.")
+def oms_verify(model_path, bundle_path, pubkey_path, output_json, quiet, policy_path):
     """Verify a model against an OMS bundle."""
     from modelsign.oms import DEFAULT_BUNDLE_NAME, OMSError, verify_bundle
 
@@ -527,7 +535,9 @@ def oms_verify(model_path, bundle_path, pubkey_path, output_json, quiet):
         bundle = model_path.parent / DEFAULT_BUNDLE_NAME
 
     try:
-        result = verify_bundle(model_path, bundle, pubkey=pubkey_path)
+        from modelsign.policy import load_policy
+        result = verify_bundle(model_path, bundle, pubkey=pubkey_path,
+                               policy=load_policy(policy_path) if policy_path else None)
     except (OMSError, VerifyError) as e:
         if not quiet:
             click.echo(f"Error: {e}", err=True)
@@ -814,3 +824,7 @@ def policy_state_reset(policy_path, pubkey, backup, reason, confirm_reset):
     except (ValueError, OSError) as e:
         raise click.ClickException(str(e)) from e
     click.echo("Policy state reset explicitly; previous state and reason saved in backup.")
+
+
+from modelsign.control.cli import control
+main.add_command(control)

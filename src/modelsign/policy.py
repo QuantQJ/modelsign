@@ -5,6 +5,7 @@ import base64
 from dataclasses import dataclass, fields as dataclass_fields
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from modelsign.crypto.keys import load_public_key, public_key_to_bytes
 from modelsign.identity.canonical import canonical_json
@@ -18,6 +19,8 @@ from modelsign.trust_bundle import (
     identifier,
     instant,
     decode,
+    publisher_bytes,
+    publisher_key,
 )
 from modelsign.policy_state import initialize_state, accept_bundle, commit_model
 
@@ -41,6 +44,11 @@ class VerificationPolicy:
     min_approvals: int = 0
     approver_pubkeys: tuple[Path | str, ...] = ()
     approver_keyring_dir: Path | str | None = None
+    control_url: str | None = None
+    control_token_env: str = "MODELSIGN_CONTROL_TOKEN"
+    control_allow_loopback_http: bool = False
+    control_timeout_seconds: int = 5
+    state_lock_timeout_seconds: int = 120
 
     def __post_init__(self):
         for name in (
@@ -72,7 +80,36 @@ class VerificationPolicy:
             integer(self.max_trust_age_seconds, "maximum trust age")
         if self.expected_model_id is not None:
             identifier(self.expected_model_id, "expected model ID")
-        if self.trust_bundle is not None:
+        if self.control_url is not None:
+            from modelsign.control.client import validate_url
+
+            validate_url(self.control_url, self.control_allow_loopback_http)
+            if self.trust_bundle is not None or self.state_path is None:
+                raise PolicyError(
+                    "control mode requires local state and no local trust_bundle"
+                )
+            if (
+                not isinstance(self.control_token_env, str)
+                or not self.control_token_env.isidentifier()
+            ):
+                raise PolicyError("invalid control token environment name")
+        if type(self.control_allow_loopback_http) is not bool:
+            raise PolicyError("invalid loopback option")
+        integer(self.control_timeout_seconds, "control timeout")
+        integer(self.state_lock_timeout_seconds, "state lock timeout")
+        if not 1 <= self.state_lock_timeout_seconds <= 3600:
+            raise PolicyError("state lock timeout must be between 1 and 3600 seconds")
+        if (
+            self.control_url is not None
+            and self.state_lock_timeout_seconds < self.control_timeout_seconds + 10
+        ):
+            raise PolicyError(
+                "state lock timeout must exceed control timeout by at least 10 seconds"
+            )
+        integer(self.control_timeout_seconds, "control timeout")
+        if not 1 <= self.control_timeout_seconds <= 30:
+            raise PolicyError("control timeout must be between 1 and 30 seconds")
+        if self.trust_bundle is not None or self.control_url is not None:
             if self.root_pubkey is None or self.issuer is None or self.audience is None:
                 raise PolicyError("bundle requires root, issuer and audience")
             identifier(self.issuer, "issuer")
@@ -165,21 +202,30 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
         return VerifyResult(False, str(model_path), error="policy", detail=str(e))
 
     try:
+        sig: Any
+        oms_path = kwargs.pop("oms_bundle_path", None)
         if not isinstance(policy, VerificationPolicy):
             raise PolicyError("invalid verification policy")
         now = utcnow()
         payload = None
         bundle_token = None
         scope = None
-        if policy.trust_bundle is not None:
+        if policy.trust_bundle is not None or policy.control_url is not None:
             if (
                 policy.root_pubkey is None
                 or policy.issuer is None
                 or policy.audience is None
             ):
                 raise PolicyError("missing bundle scope")
+            if policy.control_url is not None:
+                from modelsign.control.client import request
+
+                document = request(policy, "GET", "/v1/bundle")
+            else:
+                assert policy.trust_bundle is not None
+                document = strict_load(policy.trust_bundle)
             payload = verify_bundle(
-                strict_load(policy.trust_bundle),
+                document,
                 policy.root_pubkey,
                 policy.issuer,
                 policy.audience,
@@ -190,34 +236,87 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
             scope = state_scope(policy)
             bundle_token = (payload["sequence"], key_id(canonical_json(payload)))
             if policy.state_path is not None:
-                accept_bundle(policy.state_path, scope, *bundle_token)
-        sig_path = Path(
-            kwargs.get("sig_path") or default_sig_path(Path(model_path).expanduser())
-        ).expanduser()
-        try:
-            sig = read_sig(sig_path, validate_fingerprint=True)
-        except OSError:
-            raise
-        except Exception as e:
-            return VerifyResult(
-                False,
-                str(model_path),
-                error="malformed sig",
-                detail=f"{type(e).__name__}: {e}",
+                accept_bundle(
+                    policy.state_path,
+                    scope,
+                    *bundle_token,
+                    lock_timeout=policy.state_lock_timeout_seconds,
+                )
+        if oms_path is not None:
+            from modelsign.oms import (
+                load_ec_public_key,
+                _statement_from,
+                DEFAULT_IGNORE_PATHS,
             )
+            from pathlib import PurePosixPath
+
+            sig = strict_load(oms_path)
+            statement, _ = _statement_from(sig)
+            info = statement["predicate"].get("serialization") or {}
+            allowed = set(DEFAULT_IGNORE_PATHS)
+            try:
+                allowed.add(
+                    Path(oms_path)
+                    .resolve()
+                    .relative_to(Path(model_path).resolve())
+                    .as_posix()
+                )
+            except ValueError:
+                pass
+            ignores = info.get("ignore_paths", list(DEFAULT_IGNORE_PATHS))
+            if not isinstance(ignores, list) or any(x not in allowed for x in ignores):
+                raise PolicyError("OMS policy forbids arbitrary ignored paths")
+            resources = statement["predicate"]["resources"]
+            names = [r["name"] for r in resources]
+            if len(set(names)) != len(names) or any(
+                not isinstance(n, str)
+                or not n
+                or PurePosixPath(n).is_absolute()
+                or ".." in PurePosixPath(n).parts
+                or "\\" in n
+                for n in names
+            ):
+                raise PolicyError("invalid OMS resource paths")
+            if not isinstance(statement["predicate"].get("modelsign", {}), dict):
+                raise PolicyError("invalid signed OMS identity")
+        else:
+            sig_path = Path(
+                kwargs.get("sig_path")
+                or default_sig_path(Path(model_path).expanduser())
+            ).expanduser()
+            try:
+                sig = read_sig(sig_path, validate_fingerprint=True)
+            except OSError:
+                raise
+            except Exception as e:
+                return VerifyResult(
+                    False,
+                    str(model_path),
+                    error="malformed sig",
+                    detail=f"{type(e).__name__}: {e}",
+                )
         if payload is not None:
             supplied = kwargs.get("pubkey")
             if supplied is not None:
-                public = _key(supplied)
+                public = (
+                    load_ec_public_key(supplied)
+                    if oms_path is not None and not hasattr(supplied, "verify")
+                    else _key(supplied) if oms_path is None else supplied
+                )
             elif kwargs.get("keyring_dir") is not None:
                 public, trust, _ = _resolve_public_key(sig, None, kwargs["keyring_dir"])
                 if trust == "embedded":
                     raise PolicyError("key not found in required keyring")
             else:
                 public = Ed25519PublicKey.from_public_bytes(decode(sig.public_key, 32))
-            raw = public_key_to_bytes(public)
+            raw = publisher_bytes(public)
             entry = next(
-                (e for e in payload["keys"] if decode(e["public_key"], 32) == raw), None
+                (
+                    e
+                    for e in payload["keys"]
+                    if publisher_bytes(publisher_key(e)) == raw
+                ),
+                None,
             )
             if entry is None or policy.expected_model_id not in entry["model_ids"]:
                 raise PolicyError("signer not authorized for model")
@@ -229,7 +328,16 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
         # Approval-only checks retain the caller's legacy trust choice.
         if policy.expected_model_id is not None:
             kwargs["require_trusted"] = True
-        result = _verify_model(model_path, _sig_snapshot=sig, **kwargs)
+        if oms_path is not None:
+            from modelsign.oms import verify_bundle as verify_oms
+
+            if policy.required_approval_roles or policy.min_approvals:
+                raise PolicyError("native approval policy is not supported for OMS")
+            result = verify_oms(
+                model_path, oms_path, pubkey=kwargs["pubkey"], _bundle_snapshot=sig
+            )
+        else:
+            result = _verify_model(model_path, _sig_snapshot=sig, **kwargs)
         if not result.verified:
             return result
         if policy.expected_model_id is not None:
@@ -253,6 +361,10 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
             if policy.expected_model_id is None:
                 raise PolicyError("missing state model ID")
             if scope is None:
+                if oms_path is not None:
+                    raise PolicyError(
+                        "OMS persistent state requires a rooted trust bundle"
+                    )
                 public = Ed25519PublicKey.from_public_bytes(
                     decode(result.signer_key, 32)
                 )
@@ -260,6 +372,19 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
             binding = key_id(
                 canonical_json({"sha256": result.sha256, "identity": result.identity})
             )
+            if policy.control_url is not None:
+                from modelsign.control.client import admit
+
+                before_commit = lambda: admit(
+                    policy,
+                    model_path,
+                    sig,
+                    result,
+                    bundle_token,
+                    oms=oms_path is not None,
+                )
+            else:
+                before_commit = None
             commit_model(
                 policy.state_path,
                 scope,
@@ -267,6 +392,8 @@ def verify_with_policy(model_path, *, policy: VerificationPolicy, **kwargs):
                 version,
                 binding,
                 bundle_token,
+                before_commit=before_commit,
+                lock_timeout=policy.state_lock_timeout_seconds,
             )
         return result
     except (PolicyError, ApprovalError) as e:
