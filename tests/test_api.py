@@ -376,3 +376,13 @@ def test_invalid_envelope_canonicalization_fails_closed(tmp_model_file, tmp_keyp
     path.write_text(json.dumps(data))
     result = verify_model(tmp_model_file, pubkey=tmp_keypair['public'])
     assert not result and result.error == 'malformed sig'
+
+
+@pytest.mark.parametrize('field,value', [('sha256', 123), ('signature', 123), ('identity', []), ('manifest', []), ('approvals', {}), ('timestamp', [])])
+def test_wrong_signature_field_types_fail_closed(tmp_model_file, tmp_keypair, field, value):
+    import json
+    sign_model(tmp_model_file, name='test', key=tmp_keypair['private'])
+    path=default_sig_path(tmp_model_file)
+    data=json.loads(path.read_text());data[field]=value;path.write_text(json.dumps(data))
+    result=verify_model(tmp_model_file,pubkey=tmp_keypair['public'])
+    assert not result and result.error=='malformed sig'
