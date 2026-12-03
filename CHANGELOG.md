@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v1.5
+
+- Optional self-hosted dashboard, bundle distribution, scoped credentials, audit history and fleet rollback state.
+- Online verifier/guard policy with root pinning, local state, HTTPS and fail-closed admissions.
+- OMS P-256 deployment policy and signed identity/version metadata; schema-2 mixed publisher algorithms.
+- OMS rollback binds the full signed statement, including paths and serialization policy.
+
+
 ## v1.4.0 (2026-12-03)
 
 - Optional signed trust bundles with pinned roots, exact model grants and current-key revocation policy.

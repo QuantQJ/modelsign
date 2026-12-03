@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ModelSign Control</title><link rel="stylesheet" href="/dashboard.css">
+<script src="/dashboard.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><span class="mark">M</span><div>MODELSIGN <span class="muted">/ CONTROL</span></div></div><div id="connection">Not connected</div></header>
+<main>
+<section class="intro"><p class="eyebrow">DEPLOYMENT AUTHORITY</p><h1>Decide what runs.</h1><p>Publish trusted signing keys, set deployment policy, and track accepted model versions across your fleet.</p></section>
+<section class="card" id="login"><h2>Connect to your authority</h2><p>Enter an administrator credential. It stays in this tab’s memory and is cleared when you disconnect or reload.</p>
+<form id="login-form"><label>Administrator token<input id="admin-token" type="password" autocomplete="off" required></label><button>Connect</button></form></section>
+<div id="message" role="status" aria-live="polite"></div>
+<section id="console" hidden>
+<div class="toolbar"><p id="scope"></p><div><button id="previous" class="secondary">Previous page</button><button id="next" class="secondary">Next page</button><button id="refresh" class="secondary">Refresh</button><button id="export" class="secondary">Export this page</button><button id="logout" class="secondary">Disconnect</button></div></div>
+<div class="metrics"><article class="card"><span>TRUST BUNDLE</span><strong id="sequence">—</strong><small id="expiry">No bundle published</small></article><article class="card"><span>MODEL POLICIES</span><strong id="rule-count">0</strong><small>Explicitly enrolled models</small></article><article class="card"><span>ACCEPTED MODELS</span><strong id="model-count">0</strong><small>Shared version high-water marks</small></article></div>
+<div class="columns">
+<section class="card"><h2>Publish a trust bundle</h2><p>Upload a bundle signed by your pinned root. The server never needs the root’s private key.</p><form id="bundle-form"><label>Signed bundle JSON<input type="file" id="bundle-file" accept=".json,application/json" required></label><button>Validate and publish</button></form></section>
+<section class="card"><h2>Set model policy</h2><p>Version floors can only increase. Disabling a model blocks new admissions.</p><form id="rule-form"><label>Exact model ID<input id="model-id" placeholder="organization/model" required maxlength="256"></label><label>Minimum security version<input id="floor" type="number" min="0" max="9007199254740991" step="1" value="1" required></label><label class="check"><input id="disabled" type="checkbox"> Block new admissions</label><button>Save policy</button></form></section>
+</div>
+<section class="card"><h2>Model policies</h2><div class="table"><table><thead><tr><th>Model</th><th>Minimum version</th><th>Admissions</th></tr></thead><tbody id="rules"></tbody></table></div></section>
+<section class="card"><h2>Fleet high-water marks</h2><p>The last accepted version and publisher-authenticated content binding, shared across enrolled clients. Acceptance does not prove execution or continued authorization.</p><div class="table"><table><thead><tr><th>Model</th><th>Version</th><th>Last credential</th><th>Accepted at</th><th>Content binding</th></tr></thead><tbody id="models"></tbody></table></div></section>
+<section class="card"><h2>Access credentials</h2><p>Worker credentials are limited to exact model IDs. Create another administrator before revoking an administrator credential.</p>
+<form id="credential-form" class="inline"><label>Name<input id="credential-name" required maxlength="256"></label><label>Role<select id="credential-role"><option value="worker">Worker</option><option value="admin">Administrator</option></select></label><label>Model IDs, one per line<textarea id="credential-models" rows="2" placeholder="organization/model"></textarea></label><button>Create credential</button></form>
+<div id="new-secret" hidden><label>Copy this token now. It will not be shown again.<input id="issued-token" type="password" readonly autocomplete="off"></label><button id="copy-token" class="secondary">Copy token</button><button id="clear-token" class="secondary">Clear token</button></div>
+<div class="table"><table><thead><tr><th>Name</th><th>Role</th><th>Model grants</th><th>Status</th><th>Action</th></tr></thead><tbody id="credentials"></tbody></table></div></section>
+<section class="card"><h2>Recent activity</h2><p>Paged recorded administrative changes and accepted admissions. This database history is not a cryptographic transparency log.</p><div class="table"><table><thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Details</th></tr></thead><tbody id="events"></tbody></table></div></section>
+</section>
+<footer>ModelSign Control · Self-hosted · Root-authenticated bundles · Local durable database</footer>
+</main>
+</body></html>

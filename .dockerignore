@@ -1,0 +1,10 @@
+.git
+.venv
+.pytest_cache
+.mypy_cache
+.playwright-cli
+**/__pycache__
+**/*.pyc
+*.egg-info
+dist
+build

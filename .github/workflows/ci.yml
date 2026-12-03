@@ -36,10 +36,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: pip install -e ".[dev,timestamp,aws-kms]"
+        run: pip install -e ".[dev,timestamp,aws-kms,control,control-test]"
 
       - name: Run tests
         run: pytest tests/ -v --tb=short
+
+      - name: Exercise central native and OMS policy over HTTP
+        run: python examples/control_plane_demo.py
 
       - name: Type check
         run: mypy

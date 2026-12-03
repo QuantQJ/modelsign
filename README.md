@@ -358,3 +358,14 @@ and local atomic writes.
 Run `python examples/trust_policy_demo.py` from a checkout with modelsign 1.4 installed
 to see valid loading, version rollback rejection, publisher revocation and old
 bundle replay rejection using disposable keys and files.
+
+
+## Central administration and OMS policy (1.5 development)
+
+An optional self-hosted control plane adds a dashboard, authenticated root-signed
+bundle distribution, model policies, scoped credentials, audit history and
+transactional fleet high-water marks. Both native signatures and OMS P-256 bundles
+can use deployment policy. Clients verify pinned roots locally and fail closed.
+See [the control-plane guide](docs/control-plane.md) for TLS, state, OMS identity
+requirements and the two-node demonstration. This is development work, not part
+of published 1.4.0 or a hosted SaaS.

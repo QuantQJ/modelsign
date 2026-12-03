@@ -79,9 +79,9 @@ min_approvals, approver_pubkeys and approver_keyring_dir. Approver trust is sepa
 from bundle model_signer grants. All required approvals and timestamps must pass
 before model state advances. Legacy CLI approval flags now use this same pipeline.
 
-Enabled policy blocks unsigned and OMS fallbacks. Installed policy requires local
+Enabled policy blocks unsigned fallbacks. Installed policy requires local
 coverage and whole-artifact verification; allow_per_file and cover_local=False
-are rejected with policy. There is no OMS policy adapter in this release.
+are rejected with policy. OMS P-256 policy is available in 1.5 development; see [the control-plane guide](control-plane.md). Unsupported native approval/timestamp requirements still reject for OMS.
 
 ## Current authorization, not historical acceptance
 

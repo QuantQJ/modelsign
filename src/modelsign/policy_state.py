@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from contextlib import contextmanager
+from typing import Callable
 import os
 import re
 from pathlib import Path
@@ -155,6 +156,8 @@ def commit_model(
     version: int,
     binding: str,
     bundle: tuple[int, str] | None,
+    *,
+    before_commit: Callable[[], None] | None = None,
 ) -> None:
     target = Path(path).expanduser().absolute()
     integer(version, "security version")
@@ -178,6 +181,8 @@ def commit_model(
                 raise PolicyError(
                     "model version reused with different content or identity"
                 )
+        if before_commit is not None:
+            before_commit()
         record = {"version": version, "binding": binding}
         if old != record:
             state["models"][model_id] = record

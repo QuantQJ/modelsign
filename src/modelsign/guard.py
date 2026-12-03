@@ -111,8 +111,8 @@ class _HubGuard:
         )
 
     def _check_oms(self, path: Path, bundle: Path) -> None:
-        if self.policy.get("policy") is not None:
-            raise LoadBlocked("model policy is not supported for OMS bundles")
+        if not self.policy.get("oms_pubkey"):
+            raise LoadBlocked("OMS verification requires a pinned publisher key")
         if self.policy.get("require_timestamp"):
             raise LoadBlocked("RFC 3161 timestamp policy is not supported for OMS bundles")
         try:
@@ -120,7 +120,8 @@ class _HubGuard:
                 path,
                 bundle,
                 pubkey=self.policy["oms_pubkey"],
-                allow_unsigned=self.allow_unsigned,
+                allow_unsigned=self.allow_unsigned and self.policy.get("policy") is None,
+                policy=self.policy.get("policy"),
             )
         except (OMSError, VerifyError) as e:
             raise LoadBlocked(f"refused {path.name}: {e}") from e

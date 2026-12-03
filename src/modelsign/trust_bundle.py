@@ -8,6 +8,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -122,7 +124,7 @@ def validate_payload(payload: dict) -> None:
     if (
         payload["type"] != "modelsign-trust-bundle"
         or type(payload["schema_version"]) is not int
-        or payload["schema_version"] != 1
+        or payload["schema_version"] not in (1, 2)
     ):
         raise PolicyError("unsupported bundle schema")
     identifier(payload["issuer"], "issuer")
@@ -148,10 +150,11 @@ def validate_payload(payload: dict) -> None:
                 "revocation_reason",
                 "model_ids",
                 "roles",
-            },
+            }
+            | ({"algorithm"} if payload["schema_version"] == 2 else set()),
             "key",
         )
-        raw = decode(entry["public_key"], 32)
+        raw = publisher_bytes(publisher_key(entry))
         if entry["key_id"] != key_id(raw) or entry["key_id"] in seen:
             raise PolicyError("duplicate or inconsistent key ID")
         seen.add(entry["key_id"])
@@ -232,3 +235,34 @@ def verify_bundle(
         raise
     except Exception as e:
         raise PolicyError(f"bundle verification failed: {type(e).__name__}") from e
+
+
+def publisher_bytes(key) -> bytes:
+    """Canonical publisher identity: raw Ed25519 or P-256 SPKI DER."""
+    if isinstance(key, Ed25519PublicKey):
+        return key.public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+    if isinstance(key, ec.EllipticCurvePublicKey) and isinstance(
+        key.curve, ec.SECP256R1
+    ):
+        return key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    raise PolicyError("unsupported publisher algorithm")
+
+
+def publisher_key(entry):
+    algorithm = entry.get("algorithm", "ed25519")
+    if algorithm == "ed25519":
+        return Ed25519PublicKey.from_public_bytes(decode(entry["public_key"], 32))
+    if algorithm == "ecdsa-p256":
+        try:
+            raw = decode(entry["public_key"], 91)
+            key = serialization.load_der_public_key(raw)
+            if publisher_bytes(key) != raw:
+                raise PolicyError("noncanonical publisher key")
+            return key
+        except (ValueError, TypeError) as exc:
+            raise PolicyError("invalid P-256 publisher key") from exc
+    raise PolicyError("unsupported publisher algorithm")
