@@ -1,6 +1,6 @@
 """modelsign — Sign AI models with identity. Verify anywhere."""
 
-__version__ = "1.3.0"
+__version__ = "1.4.0.dev0"
 
 from modelsign.identity.card import ModelCard, validate_card
 from modelsign.identity.canonical import canonical_json
@@ -21,7 +21,10 @@ from modelsign.api import (
     verify_model,
 )
 
+from modelsign.policy import VerificationPolicy, load_policy
+
 __all__ = [
+    "VerificationPolicy", "load_policy",
     "__version__",
     # High-level API — what callers should reach for first.
     "sign_model", "verify_model", "VerifyResult", "VerifyError",

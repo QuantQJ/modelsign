@@ -346,3 +346,15 @@ keeping verification offline. See [the KMS guide](docs/aws-kms.md) for the signe
 interface, optional SDK extra, IAM requirements and 4,096-byte signing-message
 limit. This backend has SDK-contract tests, not live AWS validation, and is
 available through `pip install "modelsign[aws-kms]==1.3.0"`.
+
+## v1.4 development: deployment trust and rollback policy
+
+The development branch adds optional root-signed trust bundles and signed model
+security versions. See [the policy guide](docs/trust-policy.md) for offline bundle
+issuance, API/CLI/guard enforcement, explicit state initialization, shared sequence
+tracking and administrative recovery. This is not part of the published v1.3.0
+package. Persistent state currently requires POSIX flock and local atomic writes.
+
+Run `python examples/trust_policy_demo.py` from an installed development checkout
+to see valid loading, version rollback rejection, publisher revocation and old
+bundle replay rejection using disposable keys and files.

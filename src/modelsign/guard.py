@@ -48,6 +48,7 @@ def require_verified(
     allow_unbound_names: bool = False,
     require_timestamp: bool = False,
     tsa_ca: Path | str | None = None,
+    policy=None,
 ) -> VerifyResult:
     """Verify a model or raise :class:`LoadBlocked`.
 
@@ -70,6 +71,7 @@ def require_verified(
             require_name_binding=not allow_unbound_names,
             require_timestamp=require_timestamp,
             tsa_ca=tsa_ca,
+            policy=policy,
         )
     except VerifyError as e:
         raise LoadBlocked(f"refused {Path(model_path).name}: {e}") from e
@@ -105,9 +107,12 @@ class _HubGuard:
             allow_unbound_names=bool(self.policy.get("allow_unbound_names", False)),
             require_timestamp=bool(self.policy.get("require_timestamp", False)),
             tsa_ca=self.policy.get("tsa_ca"),
+            policy=self.policy.get("policy"),
         )
 
     def _check_oms(self, path: Path, bundle: Path) -> None:
+        if self.policy.get("policy") is not None:
+            raise LoadBlocked("model policy is not supported for OMS bundles")
         if self.policy.get("require_timestamp"):
             raise LoadBlocked("RFC 3161 timestamp policy is not supported for OMS bundles")
         try:
@@ -126,7 +131,7 @@ class _HubGuard:
             )
 
     def _unsigned(self, path: Path, unsigned: list[Path] | None = None) -> None:
-        if self.allow_unsigned and not self.policy.get("require_timestamp"):
+        if self.allow_unsigned and not self.policy.get("require_timestamp") and self.policy.get("policy") is None:
             return
         if unsigned:
             names = ", ".join(sorted(str(f.relative_to(path)) for f in unsigned[:5]))
@@ -396,6 +401,7 @@ def install(
     allow_unbound_names: bool = False,
     require_timestamp: bool = False,
     tsa_ca: Path | str | None = None,
+    policy=None,
     allow_per_file: bool = False,
     cover_local: bool = True,
 ) -> None:
@@ -413,6 +419,9 @@ def install(
     if oms_pubkey is None:
         oms_pubkey = os.environ.get("MODELSIGN_OMS_PUBKEY") or None
 
+    if policy is not None and (allow_per_file or not cover_local):
+        raise ValueError("model policy requires whole-artifact verification and local coverage")
+    configured_policy = policy
     policy = {
         "pubkey": pubkey,
         "oms_pubkey": oms_pubkey,
@@ -424,6 +433,7 @@ def install(
         "cover_local": cover_local,
         "require_timestamp": require_timestamp,
         "tsa_ca": tsa_ca,
+        "policy": configured_policy,
     }
 
     if _active is not None:

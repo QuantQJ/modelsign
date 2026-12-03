@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v1.4
+
+- Optional signed trust bundles with pinned roots, exact model grants and current-key revocation policy.
+- Signed model IDs/security versions and deployment floors.
+- Explicitly initialized POSIX rollback state with locking, atomic updates and cross-model trust sequence memory.
+- Shared API/CLI/guard policy enforcement, including approvals before model-state commits.
+- Offline bundle issuance and explicit state initialization/reset with audit backup.
+
 ## v1.3.0 (2026-12-03)
 
 - Optional AWS KMS Ed25519 signing for models and approvals; pinned key/algorithm,

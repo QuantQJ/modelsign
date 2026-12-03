@@ -10,7 +10,7 @@ import base64
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -107,6 +107,8 @@ class VerifyResult:
     This is the key that did the verifying — the caller's or the keyring's —
     never the one embedded in the ``.sig``, unless ``trust`` is ``embedded``.
     """
+
+    policy_approvals: list = field(default_factory=list)
 
     @property
     def trusted(self) -> bool:
@@ -262,13 +264,13 @@ def sign_model(
 
 def _resolve_public_key(
     sig: SigFile,
-    pubkey: Path | str | None,
+    pubkey: Path | str | Ed25519PublicKey | None,
     keyring_dir: Path | str | None,
 ) -> tuple[Ed25519PublicKey, str, Optional[str]]:
     """Return (key, trust level, keyring alias) for verifying this signature."""
     if pubkey is not None:
         try:
-            loaded = load_public_key(Path(pubkey).expanduser())
+            loaded = pubkey if isinstance(pubkey, Ed25519PublicKey) else load_public_key(Path(pubkey).expanduser())
         except Exception as e:
             raise _CallerKeyError(f"could not load public key {pubkey}: {e}") from e
         return loaded, TRUST_PUBKEY, None
@@ -282,16 +284,17 @@ def _resolve_public_key(
     return Ed25519PublicKey.from_public_bytes(raw), TRUST_EMBEDDED, None
 
 
-def verify_model(
+def _verify_model(
     model_path: Path | str,
     *,
     sig_path: Path | str | None = None,
-    pubkey: Path | str | None = None,
+    pubkey: Path | str | Ed25519PublicKey | None = None,
     keyring_dir: Path | str | None = None,
     require_trusted: bool = True,
     require_name_binding: bool = True,
     require_timestamp: bool = False,
     tsa_ca: Path | str | None = None,
+    _sig_snapshot: SigFile | None = None,
 ) -> VerifyResult:
     """Verify a model against its signature.
 
@@ -325,7 +328,7 @@ def verify_model(
     # an unsupported version, a missing field, a key that is not a key — is a
     # failed verification rather than an exception the caller must anticipate.
     try:
-        sig = read_sig(sig_file, validate_fingerprint=True)
+        sig = _sig_snapshot if _sig_snapshot is not None else read_sig(sig_file, validate_fingerprint=True)
         envelope_digest = sig_digest(sig)
     except Exception as e:
         return VerifyResult(
@@ -501,3 +504,18 @@ def verify_model(
         name_bound=name_bound,
         paths_bound=paths_bound,
     )
+
+
+def verify_model(model_path: Path | str, *, sig_path: Path | str | None = None,
+                 pubkey: Path | str | Ed25519PublicKey | None = None,
+                 keyring_dir: Path | str | None = None, require_trusted: bool = True,
+                 require_name_binding: bool = True, require_timestamp: bool = False,
+                 tsa_ca: Path | str | None = None, policy=None) -> VerifyResult:
+    """Verify artifact bytes and optional deployment policy, without online fetching."""
+    kwargs: dict[str, Any] = dict(sig_path=sig_path, pubkey=pubkey, keyring_dir=keyring_dir,
+                  require_trusted=require_trusted, require_name_binding=require_name_binding,
+                  require_timestamp=require_timestamp, tsa_ca=tsa_ca)
+    if policy is not None:
+        from modelsign.policy import verify_with_policy
+        return verify_with_policy(model_path, policy=policy, **kwargs)
+    return _verify_model(model_path, **kwargs)
