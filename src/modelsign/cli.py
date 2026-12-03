@@ -47,6 +47,13 @@ def version():
 @click.option("--out", "out_path", default=None, help="Path for private key PEM file.")
 def keygen(out_path):
     """Generate an Ed25519 keypair."""
+    try:
+        _keygen(out_path)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _keygen(out_path):
     if out_path is None:
         priv_path, _ = generate_keypair(DEFAULT_KEY_DIR)
     else:
@@ -71,16 +78,20 @@ def keygen(out_path):
             generate_keypair(priv_path.parent)
         else:
             private_key = Ed25519PrivateKey.generate()
-            priv_path.write_bytes(private_key.private_bytes(
+            private_bytes = private_key.private_bytes(
                 encoding=serialization.Encoding.PEM,
                 format=serialization.PrivateFormat.PKCS8,
                 encryption_algorithm=serialization.NoEncryption(),
-            ))
-            os.chmod(priv_path, 0o600)
-            pub_path.write_bytes(private_key.public_key().public_bytes(
+            )
+            fd = os.open(priv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(private_bytes)
+            public_bytes = private_key.public_key().public_bytes(
                 encoding=serialization.Encoding.PEM,
                 format=serialization.PublicFormat.SubjectPublicKeyInfo,
-            ))
+            )
+            with pub_path.open("xb") as stream:
+                stream.write(public_bytes)
 
     fingerprint = compute_fingerprint(load_private_key(priv_path).public_key())
     click.echo(f"Private key: {priv_path}")
@@ -147,7 +158,9 @@ def _find_pubkey_for_private(priv_path: Path) -> Path:
 )
 @click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
 @click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
-def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timestamp, tsa_ca):
+@click.option("--kms-key-id", default=None, help="Existing AWS KMS Ed25519 key ARN, ID or alias (exclusive with --key).")
+@click.option("--aws-region", default=None, help="AWS region for KMS; otherwise use SDK configuration.")
+def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timestamp, tsa_ca, kms_key_id, aws_region):
     """Sign a model file or directory."""
     model_path = Path(model_path)
 
@@ -165,11 +178,13 @@ def sign(model_path, name, identity_file, key_path, out_path, parent_sig, timest
     sig_path = Path(out_path) if out_path else default_sig_path(model_path)
 
     try:
+        signer = _kms_signer(kms_key_id, aws_region, key_path)
         sig = sign_model(
             model_path,
             card=card,
             name=name,
             key=key_path,
+            signer=signer,
             sig_path=sig_path,
             parent=parent_sig,
             timestamp=timestamp,
@@ -610,7 +625,9 @@ def lineage(model_path, sig_path, search, pubkey_path, require_complete, output_
 @click.option("--sig", "sig_path", default=None, help="Path to .sig file (default: MODEL.sig).")
 @click.option("--timestamp", default=None, help="RFC 3161 TSA URL (requires --tsa-ca).")
 @click.option("--tsa-ca", default=None, help="Trusted TSA CA PEM bundle.")
-def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
+@click.option("--kms-key-id", default=None, help="Existing AWS KMS Ed25519 key ARN, ID or alias (exclusive with --key).")
+@click.option("--aws-region", default=None, help="AWS region for KMS; otherwise use SDK configuration.")
+def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca, kms_key_id, aws_region):
     """Countersign a model's signature as an approver.
 
     An approval is appended to the .sig and signed over that signature's
@@ -621,9 +638,11 @@ def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
     from modelsign.approvals import ApprovalError, approve as add_approval
 
     try:
+        signer = _kms_signer(kms_key_id, aws_region, key_path)
         approval = add_approval(
             model_path,
-            key=key_path or (DEFAULT_KEY_DIR / "private.pem"),
+            key=None if signer is not None else key_path or (DEFAULT_KEY_DIR / "private.pem"),
+            signer=signer,
             role=role,
             approver=approver,
             sig_path=sig_path,
@@ -640,3 +659,89 @@ def approve(model_path, key_path, role, approver, sig_path, timestamp, tsa_ca):
         click.echo(f"Approver:    {approval.approver}")
     click.echo(f"Key:         {approval.key_fingerprint}")
     click.echo(f"At:          {approval.approved_at}")
+
+
+@main.command("verify-attestation")
+@click.argument("attestation_file")
+@click.option("--pubkey", "pubkey_path", required=True, help="Trusted attestor public key PEM.")
+@click.option("--output", "output_file", default=None,
+              help="File holding the output; its bytes must match the attested hash.")
+@click.option("--request", "request_file", default=None,
+              help="File holding the request; its bytes must match the attested hash.")
+@click.option("--model-sig", "model_sig", default=None,
+              help=".sig of the model the output should have come from.")
+@click.option("--model-pubkey", "model_pubkey", default=None,
+              help="Trusted public key PEM of the model's signer.")
+@click.option("--json", "output_json", is_flag=True, default=False, help="Output JSON.")
+def verify_attestation_cmd(attestation_file, pubkey_path, output_file, request_file,
+                           model_sig, model_pubkey, output_json):
+    """Check a runtime attestation: this output, from this signed model.
+
+    An attestation is a claim signed by the serving process's key. Without
+    --output, --model-sig and --model-pubkey only that claim's signature is
+    checked, and the report says so. --model-sig alone compares a label;
+    --model-pubkey is what ties the attested model to a signer you trust.
+    """
+    from modelsign.attest import AttestationError, AttestationResult, verify_attestation
+
+    extra = {}
+    try:
+        if output_file is not None:
+            extra["output"] = Path(output_file).expanduser().read_bytes()
+        if request_file is not None:
+            extra["request"] = Path(request_file).expanduser().read_bytes()
+        try:
+            attestation = json.loads(Path(attestation_file).expanduser().read_text())
+        except ValueError as e:
+            result = AttestationResult(False, error="malformed attestation", detail=str(e))
+        else:
+            result = verify_attestation(
+                attestation, pubkey=pubkey_path, model_sig=model_sig,
+                model_pubkey=model_pubkey, **extra
+            )
+    except (AttestationError, OSError) as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(2)
+
+    model = result.statement.get("model", {}) if isinstance(result.statement, dict) else {}
+    if output_json:
+        click.echo(json.dumps({
+            "verified": result.verified,
+            "error": result.error,
+            "detail": result.detail,
+            "output_checked": result.output_checked,
+            "request_checked": result.request_checked,
+            "model_checked": result.model_checked,
+            "signer_checked": result.signer_checked,
+            "statement": result.statement,
+        }))
+        sys.exit(0 if result.verified else 1)
+
+    if not result.verified:
+        click.echo(f"ATTESTATION FAILED {Path(attestation_file).name}")
+        click.echo(f"  {result.error}: {result.detail}")
+        sys.exit(1)
+
+    def mark(checked):
+        return "matches" if checked else "NOT CHECKED"
+
+    click.echo(f"ATTESTATION VERIFIED {Path(attestation_file).name}")
+    click.echo(f"  Model:    {model.get('name')}  {str(model.get('signature_digest'))[:23]}...")
+    click.echo(f"            {mark(result.model_checked)} (--model-sig)")
+    click.echo(f"  Signer:   {mark(result.signer_checked)} (--model-pubkey)")
+    click.echo(f"  Output:   {mark(result.output_checked)} (--output)")
+    if "request_sha256" in result.statement:
+        click.echo(f"  Request:  {mark(result.request_checked)} (--request)")
+    click.echo(f"  Issued:   {result.statement.get('issued_at')} (attestor's clock)")
+    sys.exit(0)
+
+
+def _kms_signer(key_id, region, local_key):
+    if key_id is not None and local_key is not None:
+        raise ValueError("--key and --kms-key-id are mutually exclusive")
+    if region is not None and key_id is None:
+        raise ValueError("--aws-region requires --kms-key-id")
+    if key_id is None:
+        return None
+    from modelsign.crypto.aws_kms import AwsKmsSigner
+    return AwsKmsSigner(key_id, region_name=region)

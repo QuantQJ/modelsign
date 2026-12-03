@@ -47,9 +47,9 @@ def read_sig(path: Path, validate_fingerprint: bool = False) -> SigFile:
     """Read a .sig file and validate version.
 
     Version policy:
-    - Known version (1.0): load normally
-    - Higher minor (1.x): warn to stderr, load
-    - Higher major (2+): raise SigVersionError
+    - Supported major versions (1 and 2): load normally
+    - Higher minor of current major (2.x): warn to stderr, load
+    - Higher major (3+): raise SigVersionError
     - Missing/malformed: raise SigVersionError
     """
     path = Path(path)
@@ -58,6 +58,8 @@ def read_sig(path: Path, validate_fingerprint: bool = False) -> SigFile:
 
     data = json.loads(path.read_text())
 
+    if not isinstance(data, dict):
+        raise ValueError("invalid sig file: expected a JSON object")
     version = data.get("modelsign_version")
     if not version or not isinstance(version, str):
         raise SigVersionError("invalid sig file: missing or malformed modelsign_version")
@@ -81,6 +83,20 @@ def read_sig(path: Path, validate_fingerprint: bool = False) -> SigFile:
             f"some fields may be unrecognized",
             file=sys.stderr,
         )
+
+    for field in ("file", "sha256", "signature", "algorithm", "signed_at", "public_key", "key_fingerprint"):
+        if not isinstance(data.get(field), str):
+            raise ValueError(f"invalid sig file: {field} must be a string")
+    if not isinstance(data.get("identity"), dict):
+        raise ValueError("invalid sig file: identity must be an object")
+    for field in ("manifest", "timestamp"):
+        if data.get(field) is not None and not isinstance(data[field], dict):
+            raise ValueError(f"invalid sig file: {field} must be an object")
+    if data.get("approvals") is not None and (
+        not isinstance(data["approvals"], list)
+        or any(not isinstance(item, dict) for item in data["approvals"])
+    ):
+        raise ValueError("invalid sig file: approvals must be a list of objects")
 
     sig = SigFile(
         modelsign_version=data["modelsign_version"],

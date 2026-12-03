@@ -36,6 +36,7 @@ from modelsign.formats.single import hash_file
 from modelsign.identity.canonical import canonical_json
 from modelsign.identity.card import ModelCard, validate_card
 from modelsign.sig import SigFile, read_sig, sig_digest, write_sig
+from modelsign.crypto.signers import Ed25519Signer, validate_signer
 
 DEFAULT_KEY_DIR = Path.home() / ".modelsign"
 
@@ -88,6 +89,24 @@ class VerifyResult:
 
     timestamp: Optional[dict] = None
     """Verified TSA result, or None when timestamp policy was not checked."""
+
+    signature_digest: Optional[str] = None
+    """Digest of the signature that verified (``sig_digest``), set on success.
+
+    It identifies the ``.sig`` as presented, and that includes fields the
+    signature does not authenticate: ``signed_at``, the embedded public key,
+    the ``file`` label and the manifest listing. Someone who can edit the
+    ``.sig`` can change this digest without breaking verification, so use it
+    to find a signature, and rely on ``signer_key``, ``sha256`` and
+    ``identity`` for what was actually checked.
+    """
+
+    signer_key: Optional[str] = None
+    """Base64 raw bytes of the key the signature verified under, on success.
+
+    This is the key that did the verifying — the caller's or the keyring's —
+    never the one embedded in the ``.sig``, unless ``trust`` is ``embedded``.
+    """
 
     @property
     def trusted(self) -> bool:
@@ -155,6 +174,7 @@ def sign_model(
     card: ModelCard | dict | None = None,
     name: str | None = None,
     key: Ed25519PrivateKey | Path | str | None = None,
+    signer: Ed25519Signer | None = None,
     sig_path: Path | str | None = None,
     parent: Path | str | SigFile | None = None,
     write: bool = True,
@@ -165,6 +185,8 @@ def sign_model(
 
     Provide either ``card`` (full identity) or ``name``. ``key`` may be a
     loaded private key or a path to a PEM; it defaults to the keygen location.
+    Alternatively provide an Ed25519 ``signer`` backend, mutually exclusive with
+    ``key``. Verification remains offline against the resulting public key.
 
     ``parent`` is the signature of the model this one was derived from; its
     digest is recorded in the card as ``parent_signature``, which
@@ -178,7 +200,12 @@ def sign_model(
     if not model_path.exists():
         raise VerifyError(f"model not found: {model_path}")
 
-    if isinstance(key, Ed25519PrivateKey):
+    private_key: Ed25519Signer
+    if signer is not None:
+        if key is not None:
+            raise VerifyError("key and signer are mutually exclusive")
+        private_key = validate_signer(signer)
+    elif isinstance(key, Ed25519PrivateKey):
         private_key = key
     else:
         priv_path = Path(key).expanduser() if key is not None else DEFAULT_KEY_DIR / "private.pem"
@@ -216,7 +243,7 @@ def sign_model(
         modelsign_version="2.0",
         file=model_path.name,
         sha256=f"sha256:{model_hash}",
-        signature=base64.b64encode(sign_bytes(message, private_key)).decode("ascii"),
+        signature=base64.b64encode(sign_bytes(message, private_key, public_key=pub_key)).decode("ascii"),
         algorithm="ed25519",
         signed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         public_key=base64.b64encode(public_key_to_bytes(pub_key)).decode("ascii"),
@@ -299,6 +326,7 @@ def verify_model(
     # failed verification rather than an exception the caller must anticipate.
     try:
         sig = read_sig(sig_file, validate_fingerprint=True)
+        envelope_digest = sig_digest(sig)
     except Exception as e:
         return VerifyResult(
             verified=False,
@@ -461,6 +489,8 @@ def verify_model(
     return VerifyResult(
         verified=True,
         timestamp=timestamp_result,
+        signature_digest=envelope_digest,
+        signer_key=base64.b64encode(public_key_to_bytes(key)).decode("ascii"),
         model=str(model_path),
         sha256=f"sha256:{model_hash}",
         fingerprint=fingerprint,

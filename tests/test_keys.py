@@ -72,3 +72,52 @@ def test_public_key_to_bytes(tmp_keypair):
     raw = public_key_to_bytes(key)
     assert isinstance(raw, bytes)
     assert len(raw) == 32
+
+
+@pytest.mark.parametrize('existing', ['private.pem', 'public.pem'])
+def test_keygen_never_overwrites_partial_pair(tmp_path, existing):
+    path = tmp_path / existing
+    path.write_bytes(b'original key material')
+    with pytest.raises(ValueError, match='incomplete'):
+        generate_keypair(tmp_path)
+    assert path.read_bytes() == b'original key material'
+
+
+@pytest.mark.parametrize('alias', ['../victim', '/tmp/victim', 'nested/key', 'nested\\key', '', '..'])
+def test_keyring_rejects_path_aliases(tmp_path, tmp_keypair, alias):
+    with pytest.raises(ValueError, match='alias'):
+        keyring_add(tmp_path / 'ring', tmp_keypair['public'], alias)
+    with pytest.raises(ValueError, match='alias'):
+        keyring_remove(tmp_path / 'ring', alias)
+
+
+def test_keyring_add_does_not_follow_destination_symlink(tmp_path, tmp_keypair):
+    ring = tmp_path / 'ring'
+    ring.mkdir()
+    victim = tmp_path / 'victim'
+    victim.write_bytes(b'keep')
+    (ring / 'alias.pem').symlink_to(victim)
+    with pytest.raises(ValueError, match='symlink'):
+        keyring_add(ring, tmp_keypair['public'], 'alias')
+    assert victim.read_bytes() == b'keep'
+
+
+def test_keygen_rejects_mismatched_existing_pair(tmp_path):
+    priv, pub = generate_keypair(tmp_path / 'one')
+    _, other = generate_keypair(tmp_path / 'two')
+    pub.write_bytes(other.read_bytes())
+    original = priv.read_bytes()
+    with pytest.raises(ValueError, match='match'):
+        generate_keypair(tmp_path / 'one')
+    assert priv.read_bytes() == original
+
+
+def test_keyring_update_does_not_modify_hardlinked_file(tmp_path, tmp_keypair):
+    ring = tmp_path / 'ring'
+    ring.mkdir()
+    victim = tmp_path / 'victim.pem'
+    victim.write_bytes(b'keep')
+    os.link(victim, ring / 'alias.pem')
+    keyring_add(ring, tmp_keypair['public'], 'alias')
+    assert victim.read_bytes() == b'keep'
+    assert load_public_key(ring / 'alias.pem')

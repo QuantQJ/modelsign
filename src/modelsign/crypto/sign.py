@@ -1,11 +1,23 @@
 """Ed25519 signing operations with domain-prefixed messages."""
+from __future__ import annotations
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from modelsign.crypto.signers import Ed25519Signer, SignerError, validate_signer
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 
-def sign_bytes(message: bytes, private_key: Ed25519PrivateKey) -> bytes:
+def sign_bytes(message: bytes, private_key: Ed25519Signer, *, public_key: Ed25519PublicKey | None = None) -> bytes:
     """Sign a message with Ed25519. Returns 64-byte signature."""
-    return private_key.sign(message)
+    validate_signer(private_key)
+    key = public_key if public_key is not None else private_key.public_key()
+    signature = private_key.sign(message)
+    if not isinstance(signature, bytes) or len(signature) != 64:
+        raise SignerError("signer returned a malformed Ed25519 signature")
+    try:
+        key.verify(signature, message)
+    except InvalidSignature as e:
+        raise SignerError("signer returned a signature that fails local verification") from e
+    return signature
 
 
 def build_file_message(file_hash: str, identity_bytes: bytes) -> bytes:

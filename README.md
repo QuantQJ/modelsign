@@ -182,6 +182,41 @@ them, and `--min-approvals` counts **distinct** approvers: one person in two
 roles is one person. Pinning specific approvers (`require_approval(keys=...)`)
 takes public key PEM paths or key bytes, not fingerprints.
 
+## Runtime attestations
+
+A model signature says what the weights are, not which weights answered a
+request. A serving process can close that gap by signing, for each output, a
+statement that names the model it verified at load:
+
+```python
+from modelsign.guard import require_verified
+from modelsign.attest import Attestor, verify_attestation
+
+result = require_verified("./model", pubkey="vendor.pem")
+attestor = Attestor(result, key="serving.pem")       # refuses an unverified model
+
+attestation = attestor.attest(response_body, request=request_body)   # log it, or return it
+```
+
+```bash
+modelsign verify-attestation att.json --pubkey serving_pub.pem \
+    --output response.bin --model-sig model.sig --model-pubkey vendor.pem
+```
+
+The statement carries what verification established about the model — the key
+it verified under, the weights' hash and the hash of the identity card — plus
+the SHA-256 of the output and optionally of the request, a nonce and the
+attestor's key. `--model-pubkey` is what ties the attested model to a signer
+you trust; `--model-sig` alone compares a label. It holds hashes
+only, never the content. See [docs/attestation.md](docs/attestation.md) for
+the exact format.
+
+Be precise about what this proves: an attestation is a signed **claim by
+whoever holds the serving key** that this output came from that model, and
+evidence that neither was altered afterwards. It is not proof the computation
+happened, which needs trusted hardware, and `issued_at` is the server's own
+clock.
+
 ## OpenSSF Model Signing interoperability
 
 ```bash
@@ -300,6 +335,14 @@ Apache 2.0
 Optional timestamps bind the model signature and current approval chain to a
 trusted TSA time. See [the timestamp guide](docs/timestamps.md) for installation,
 `--timestamp`, `--require-timestamp`, explicit CA trust and offline verification.
-Install with `pip install "modelsign[timestamp]==1.2.0"` and OpenSSL 3. `signed_at` remains
+Install with `pip install "modelsign[timestamp]==1.3.0"` and OpenSSL 3. `signed_at` remains
 self-reported; timestamps do not implement key revocation or prevent replay of
-older valid releases. KMS signing is separate work.
+older valid releases.
+
+## AWS KMS signing (experimental, v1.3.0)
+
+An optional AWS KMS backend signs through an existing pure-Ed25519 key while
+keeping verification offline. See [the KMS guide](docs/aws-kms.md) for the signer
+interface, optional SDK extra, IAM requirements and 4,096-byte signing-message
+limit. This backend has SDK-contract tests, not live AWS validation, and is
+available through `pip install "modelsign[aws-kms]==1.3.0"`.
