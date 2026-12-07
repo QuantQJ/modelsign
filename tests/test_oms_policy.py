@@ -18,6 +18,7 @@ from test_trust_bundle import bundle_data, NOW
 @pytest.fixture
 def oms_setup(tmp_path, bundle_data, monkeypatch):
     monkeypatch.setattr("modelsign.policy.utcnow", lambda: NOW)
+    monkeypatch.setattr("modelsign.control.store.utcnow", lambda: NOW)
     priv, pub = generate_ec_keypair(tmp_path / "oms")
     root, rootpub = generate_keypair(tmp_path / "root")
     raw = load_ec_public_key(pub).public_bytes(
