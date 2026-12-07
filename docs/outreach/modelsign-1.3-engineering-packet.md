@@ -11,7 +11,7 @@ artifacts and enforcing verification before loading them. It supports timestampe
 approval chains and serving-key attestations that bind response/request hashes to
 the verified model's content, identity card and signer.
 
-I've published a FinSense v5 example with a timestamped signature and a pre-load
+I've published a FinSense v6 example with a timestamped signature and a pre-load
 verification gate. There is also a small offline demo that rejects changed model
 bytes, changed outputs/requests and incorrect keys. The offline demo uses synthetic
 bytes and does not run inference.
@@ -26,7 +26,7 @@ features.
 
 - Release: https://pypi.org/project/modelsign/1.3.0/
 - Source and notes: https://github.com/QuantQJ/modelsign/releases/tag/v1.3.0
-- FinSense: https://huggingface.co/ConstantQJ/finsense-v5
+- FinSense: https://huggingface.co/ConstantQJ/finsense-v6
 - Review scope: https://github.com/QuantQJ/modelsign/blob/v1.3.0/docs/reviews/2026-12-03-v1.3.0.md
 
 James Kerr / Constant Systems
@@ -55,13 +55,12 @@ independent security audit or an ML accuracy benchmark.
 ## Reproduce the real FinSense artifact gate
 
 Use the pinned public revision:
-https://huggingface.co/ConstantQJ/finsense-v5/tree/822405c196aa16b6c3cb2030f8e231fc88a31ca1
+https://huggingface.co/ConstantQJ/finsense-v6/tree/62bedceb6d81094ea33c23600929d7c5a8b6608e
 
 Follow that revision's SIGNING.md snapshot download instructions. Fetch all actual
 LFS objects, not just Git pointer files. Download into a clean directory, keep
 keys/CA outside the snapshot, and do not add files before verifying its manifest.
-The signed guide pins ModelSign 1.2.0; v1.3.0 was separately tested against this
-unchanged artifact. Install the timestamp extra when evaluating v1.3.0:
+The signed guide pins ModelSign 1.3.0. Install the timestamp extra:
 
 ```bash
 python -m pip install 'modelsign[timestamp]==1.3.0'
