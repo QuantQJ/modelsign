@@ -326,6 +326,12 @@ Use OMS when you need keyless signing tied to a CI identity, a transparency log,
 - Revocation and historical archive validation; `signed_at` remains metadata. Optional RFC 3161 envelope timestamps are described below.
 - Pickle and deserialization attacks inside a correctly signed file
 
+## Feedback
+
+- Bug reports: please [open an issue](https://github.com/QuantQJ/modelsign/issues/new) with the package version, the command and the model file format.
+- Requests for other model formats or key types are welcome as issues.
+- Pull requests are welcome; for anything larger than a fix, open an issue first.
+
 ## License
 
 Apache 2.0
