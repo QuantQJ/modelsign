@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "modelsign"
+abstract: "Sign AI models with identity. Verify anywhere. Ed25519 and RFC 8785 canonical JSON."
+type: software
+authors:
+  - family-names: Kerr
+    given-names: "James Campbell Ross Stuart"
+license: Apache-2.0
+repository-code: "https://github.com/QuantQJ/modelsign"
+url: "https://pypi.org/project/modelsign/"
